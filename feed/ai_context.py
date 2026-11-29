@@ -740,8 +740,10 @@ def assessment_policy(criteria_results, gr_results, main_unreadable=False, thres
     """Allow a partial numeric grade unless most applicable items are unreadable.
 
     A single unverifiable item does not withhold the whole mark. The numeric
-    grade is blocked only when the main material is unreadable or more than
-    half of the applicable criteria/GR could not be verified. A confirmed
+    grade is blocked when the main material is unreadable, or when there are no
+    confirmed missing elements and more than half of the active grading units
+    could not be verified (active GR rows take precedence over generic
+    criteria wording mismatches when GR evaluation is present). A confirmed
     «missing» is evidence of non-performance, so it never blocks on its own.
     Rows flagged as a format gap are reported but excluded from the blocking
     ratio: their grade is limited by the technical-evidence ceiling instead.
@@ -770,9 +772,13 @@ def assessment_policy(criteria_results, gr_results, main_unreadable=False, thres
     groups_ratio = (sum(1 for row in blocking_groups
                         if str(row.get('status')).lower() == 'unverifiable')
                     / len(blocking_groups)) if blocking_groups else 0.0
-    blocked = bool(main_unreadable or (missing == 0 and (
-        (blocking_criteria and criteria_ratio > threshold)
-        or (blocking_groups and groups_ratio > threshold))))
+    # When active GR groups exist and are mostly/fully verified, do not withhold
+    # the numeric grade solely because planned criterion titles differed from model wording.
+    if blocking_groups:
+        ratio_blocked = groups_ratio > threshold
+    else:
+        ratio_blocked = bool(blocking_criteria and criteria_ratio > threshold)
+    blocked = bool(main_unreadable or (missing == 0 and ratio_blocked))
     format_gap_rows = [row for row in criteria + groups if _is_format_gap_row(row)]
     return {
         'blocked': blocked,

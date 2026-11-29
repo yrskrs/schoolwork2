@@ -7,7 +7,7 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from .ai_student_feedback import AI_COMMENT_TAG, compact_student_feedback, public_ai_comment
+from .ai_student_feedback import AI_COMMENT_TAG, compact_student_feedback, get_student_feedback_sections, public_ai_comment
 from .models import AIErrorLog, SubmissionComment
 from . import tests_ai_assessment_v4 as fixtures
 
@@ -48,6 +48,22 @@ class StudentFeedbackTextTests(SimpleTestCase):
     def test_manual_teacher_comment_is_preserved(self):
         text='Оцінка 8. Зателефонуй учителю.'
         self.assertEqual(public_ai_comment(text),text)
+
+    def test_html_tag_mentions_are_preserved_in_student_feedback(self):
+        payload = {
+            'summary': 'Сторінка створена правильно.',
+            'grade_explanation': 'Використано <h1>, але бракує <p>.',
+            'feedback_comment': 'Додай тег <b> та закрий </html>.',
+            'revision_advice': ['Додай абзаци за допомогою тегу <p>.'],
+        }
+        compact = compact_student_feedback(payload)
+        self.assertIn('<p>', compact)
+        sections = get_student_feedback_sections(payload, grade='9', level='Достатній (7-9)')
+        self.assertIn('<h1>', sections['grade_reason'])
+        self.assertIn('<p>', sections['grade_reason'])
+        self.assertIn('<b>', sections['recommendation'])
+        self.assertIn('</html>', sections['recommendation'])
+        self.assertIn('<p>', ' '.join(sections['improvement']))
 
 
 class StudentFeedbackBoundaryTests(TestCase):
@@ -154,4 +170,53 @@ class StudentFeedbackBoundaryTests(TestCase):
         model_groups = self.sub.get_teacher_ai_feedback_groups()
         self.assertEqual(len(model_groups), 4)
         self.assertEqual(model_groups[0]['title'], 'Висновок')
+
+    def test_blocked_student_check_renders_teacher_review_notice_instead_of_blank_grade_block(self):
+        from .views import _perform_student_ai_check
+        result = self.result(status='success', assessment_blocked=True, suggested_grade=None, summary='Коментар готовий.')
+        with patch('feed.views.check_submission_duplicates', return_value={}):
+            response = _perform_student_ai_check(self.sub, result)
+        data = json.loads(response.content)
+        self.assertTrue(data['assessment_blocked'])
+        self.assertEqual(data['grade'], '')
+        session = self.client.session
+        session['last_submission_id'] = self.sub.pk
+        session.save()
+        page = self.client.get(reverse('submit_success', args=[self.assignment.pk]))
+        self.assertContains(page, 'Попередню оцінку не виставлено')
+        from .models import Submission
+        unchecked = Submission.objects.create(
+            assignment=self.assignment, teacher=self.teacher, class_group=self.group,
+            first_name='Інший', last_name='Учень',
+        )
+        session['last_submission_id'] = unchecked.pk
+        session.save()
+        unchecked_page = self.client.get(reverse('submit_success', args=[self.assignment.pk]))
+        self.assertContains(unchecked_page, 'var alertColor = isAllowed')
+
+    def test_html_submission_with_rephrased_eval_plan_and_assessed_grs_keeps_grade(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        self.sub.file = SimpleUploadedFile(
+            'page.html',
+            '<!DOCTYPE html><html><body><h1>Привіт</h1><p>Текст</p></body></html>'.encode('utf-8'),
+            content_type='text/html',
+        )
+        self.sub.save()
+        response, _ = self.evaluate(self.result(
+            suggested_grade='9',
+            evaluation_plan={'criteria': [
+                {'name': 'Використання тегів h1, p, b, коментарів'},
+                {'name': 'Додавання гіперпосилання'},
+                {'name': 'Формат .html'},
+            ]},
+            criteria_results=[
+                {'criterion': 'HTML-теги h1, p, b та коментарі', 'status': 'completed', 'evidence': 'Є h1 і p', 'recommendation': ''},
+            ],
+            gr_results=[
+                {'code': 'ГР 1', 'name': 'Зміст', 'grade': '9', 'level': 'Достатній (7-9)',
+                 'status': 'assessed', 'comment': 'Робота виконана добре.'},
+            ],
+        ))
+        self.assertFalse(response['assessment_blocked'])
+        self.assertEqual(response['suggested_grade'], '9')
 

@@ -595,6 +595,30 @@ class PolicyTests(SimpleTestCase):
         self.assertEqual(rows[0]['status'], 'not_applicable')
         self.assertIsNone(rows[0]['grade'])
 
+    def test_assessed_grs_keep_numeric_grade_when_criteria_wording_unmatched(self):
+        criteria = [{'criterion': 'Критерій 1', 'status': 'unverifiable'},
+                    {'criterion': 'Критерій 2', 'status': 'unverifiable'}]
+        groups = [{'code': 'ГР 1', 'status': 'assessed', 'grade': 8},
+                  {'code': 'ГР 2', 'status': 'assessed', 'grade': 9}]
+        policy = assessment_policy(criteria, groups)
+        self.assertFalse(policy['blocked'])
+        self.assertTrue(policy['partial'])
+
+    def test_html_submission_gets_verified_text_document_passport(self):
+        import tempfile
+        from .ai_file_passport import build_file_passport
+        html = '<!DOCTYPE html><html><body><h1>Заголовок</h1><p>Абзац тексту.</p></body></html>'
+        with tempfile.NamedTemporaryFile('w', suffix='.html', encoding='utf-8', delete=False) as tmp:
+            tmp.write(html)
+            path = tmp.name
+        try:
+            passport = build_file_passport(path, html)
+        finally:
+            os.unlink(path)
+        self.assertIsNotNone(passport)
+        self.assertEqual(passport['kind'], 'text_document')
+        self.assertTrue(passport['verified'])
+
 
 class PinnedModelTests(TestCase):
     @patch('feed.models.AISettings.get_request_configs')

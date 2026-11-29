@@ -7652,17 +7652,42 @@ def evaluate_submission_with_gemini(submission, custom_prompt=None, ai_settings=
                     synced_crit_results = []
                     matched_raw_indices = set()
 
+                    def _crit_tokens(text):
+                        stop = {'та', 'і', 'й', 'в', 'у', 'з', 'із', 'до', 'на', 'по', 'для', 'за', 'що', 'як', 'або'}
+                        return {t for t in re.findall(r'[^\W_]+', str(text or '').lower())
+                                if len(t) >= 2 and t not in stop}
+
                     for cr in plan_criteria:
                         c_name = cr['name'] if isinstance(cr, dict) else str(cr)
+                        c_lower = c_name.lower().strip()
                         found_res = None
                         if isinstance(raw_crit_results, list):
                             for idx, r in enumerate(raw_crit_results):
-                                if isinstance(r, dict):
-                                    r_crit = str(r.get('criterion', '')).lower()
-                                    if r_crit and (c_name.lower() in r_crit or r_crit in c_name.lower()):
-                                        found_res = dict(r)
-                                        matched_raw_indices.add(idx)
-                                        break
+                                if idx in matched_raw_indices or not isinstance(r, dict):
+                                    continue
+                                r_crit = str(r.get('criterion') or r.get('title') or '').lower().strip()
+                                if r_crit and (c_lower in r_crit or r_crit in c_lower):
+                                    found_res = dict(r)
+                                    matched_raw_indices.add(idx)
+                                    break
+                            if not found_res:
+                                c_tokens = _crit_tokens(c_lower)
+                                best_idx = None
+                                best_overlap = 0
+                                for idx, r in enumerate(raw_crit_results):
+                                    if idx in matched_raw_indices or not isinstance(r, dict):
+                                        continue
+                                    r_tokens = _crit_tokens(r.get('criterion') or r.get('title') or '')
+                                    overlap = len(c_tokens & r_tokens)
+                                    if overlap > best_overlap:
+                                        min_len = min(len(c_tokens), len(r_tokens))
+                                        max_tok_len = max((len(t) for t in (c_tokens & r_tokens)), default=0)
+                                        if overlap >= 2 or (overlap == 1 and min_len == 1 and max_tok_len >= 4):
+                                            best_overlap = overlap
+                                            best_idx = idx
+                                if best_idx is not None:
+                                    found_res = dict(raw_crit_results[best_idx])
+                                    matched_raw_indices.add(best_idx)
                         if not found_res:
                             found_res = {
                                 'criterion': c_name, 'status': 'unverifiable',

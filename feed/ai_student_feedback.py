@@ -2,8 +2,6 @@
 import json
 import re
 
-from django.utils.html import strip_tags
-
 AI_COMMENT_TAG = '🤖 [Рекомендації та відгук ШІ]:'
 MAX_FEEDBACK_CHARS = 700
 _GRADE = re.compile(
@@ -28,7 +26,7 @@ def _without_technical_audit(value):
 def _short_text(value, limit):
     if not isinstance(value, str):
         return ''
-    value = strip_tags(value).replace('**', '').strip()
+    value = value.replace('**', '').strip()
     value = re.sub(r'^\s*(?:[•*\-]|\d+[.)])\s*', '', value)
     sentences = re.split(r'(?<=[.!?;])\s+|\n+', value)
     value = ' '.join(s.strip() for s in sentences if s.strip() and not _GRADE.search(s))
@@ -197,7 +195,7 @@ def get_student_feedback_sections(result=None, text='', grade=None, level=None):
     grade_reason = ''
     raw_expl = data.get('grade_explanation') or ''
     if raw_expl and isinstance(raw_expl, str):
-        cleaned = strip_tags(raw_expl).replace('**', '').strip()
+        cleaned = raw_expl.replace('**', '').strip()
         sentences = [s.strip() for s in re.split(r'(?<=[.!?;])\s+|\n+', cleaned) if s.strip()]
         grade_reason = ' '.join(sentences[:2])
     if not grade_reason:
@@ -212,7 +210,7 @@ def get_student_feedback_sections(result=None, text='', grade=None, level=None):
     recommendation = ''
     raw_comm = data.get('feedback_comment') or ''
     if raw_comm and isinstance(raw_comm, str):
-        cleaned_comm = strip_tags(raw_comm).replace('**', '').strip()
+        cleaned_comm = raw_comm.replace('**', '').strip()
         cleaned_comm = re.sub(r'^\s*(?:[•*\-]|\d+[.)])\s*', '', cleaned_comm)
         if cleaned_comm.casefold() != grade_reason.casefold():
             recommendation = cleaned_comm

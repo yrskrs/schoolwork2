@@ -3254,6 +3254,7 @@ def _perform_student_ai_check(submission, result):
         'grade': submission.student_ai_grade,
         'level': submission.student_ai_level,
         'grade_group': submission.get_ai_grade_group_info(),
+        'assessment_blocked': assessment_blocked,
         'summary': public_parts['summary'],
         'feedback': feedback_text,
         'sections': sections,

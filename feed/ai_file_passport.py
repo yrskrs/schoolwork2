@@ -128,6 +128,7 @@ LEGACY_DOCUMENT_EXTENSIONS = {'.doc', '.rtf'}
 # НЕ підтверджує формули/код/БД — guard має ставити implementation_unverified.
 TEXT_DOCUMENT_EXTENSIONS = {
     '.txt', '.text', '.log', '.md', '.markdown', '.rst',
+    '.html', '.htm', '.xhtml', '.css', '.xml', '.json', '.yaml', '.yml',
 }
 CODE_EXTENSIONS = {
     '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.c', '.cpp', '.cc', '.cxx',
