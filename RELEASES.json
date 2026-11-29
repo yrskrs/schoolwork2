@@ -1,5 +1,16 @@
 [
   {
+    "version": "4.22.1",
+    "date": "2026-11-29",
+    "title": "[CORE] Виправлення порогу зіставлення критеріїв ШІ, нормалізації апострофів у зведенні учня та перевірки keep_count",
+    "changes": [
+      "У best_criteria_match (feed/gemini_service.py) додано урахування покриття меншої множини токенів при ≥3 спільних основах (overlap_min >= 0.6 і Jaccard >= 0.45), щоб переформульовані багатослівні критерії не втрачали збіг при додаванні 1–2 уточнювальних слів.",
+      "У normalized_student_name (feed/student_matcher.py) додано уніфікацію апострофа U+02BC (ʼ), а в student_portal_summary (feed/views.py) попередній SQL-фільтр (_portal_sql_name_filter) використовує найдовший фрагмент імені без апострофа, щоб ручні запити з різними апострофами доходили до точного матчера.",
+      "У save_config (cloud_backup/control.py) попереднє значення previous_keep нормалізується через _normalize_keep_count, що виключає TypeError при рядковому чи нестандартному значенні в старому конфігу.",
+      "Додано регресійні тести у feed/tests_ai_plan_match.py, feed/tests_submission_layout.py та scripts/test_cloud_archive.py."
+    ]
+  },
+  {
     "version": "4.22.0",
     "date": "2026-11-29",
     "title": "[UI] Безпека прикріплених посилань, точне зіставлення учнів і стабільність резервних копій",
