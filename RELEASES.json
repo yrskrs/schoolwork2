@@ -1,5 +1,16 @@
 [
   {
+    "version": "4.21.0",
+    "date": "2026-11-29",
+    "title": "[UI] Приховування адрес прикріплених посилань за назвою сервісу та зведена сторінка зданих робіт учня",
+    "changes": [
+      "На порталі /my-submissions/ замість тексту чи скороченої адреси прикріпленого посилання (як в актуальній, так і в попередніх спробах) виводиться лише назва сервісу через describe_link_service (feed/utils.py, feed/models.py, templates/feed/student_submissions_portal.html), без клікабельності та витоку коротких URL або кодів доступу.",
+      "Ім’я кожного учня на сторінці /my-submissions/ зроблено клікабельним: перехід веде на нову публічну сторінку /my-submissions/student/ (student_portal_summary у feed/views.py, feed/urls.py, feed/access_middleware.py, templates/feed/student_portal_summary.html).",
+      "На сторінці /my-submissions/student/ відображаються підсумки (здано всього, оцінено, не оцінено) і повний перелік зданих робіт із датами та статусом перевірки без розкриття числових оцінок і повних посилань; сторінка відкрита для всіх учнів у межах дозволеного класу.",
+      "Додано тести у feed/tests_submission_layout.py (StudentSubmissionsPortalTests)."
+    ]
+  },
+  {
     "version": "4.20.0",
     "date": "2026-11-29",
     "title": "[UI] Виправлення відображення попередньої оцінки ШІ для учнів та підтримка HTML-робіт",
