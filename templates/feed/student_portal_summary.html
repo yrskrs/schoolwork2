@@ -7,23 +7,9 @@
 {% block content %}
 <div class="page-wrapper student-portal-page">
 
-    <div class="mobile-filter-bar" role="navigation" aria-label="Фільтр по класах">
-        <a href="{% url 'student_submissions_portal' %}" class="filter-chip">
-            🏠 Всі класи
-        </a>
-        {% for cls in class_groups %}
-        <a href="{% url 'student_submissions_portal' %}?class={{ cls.id }}"
-           class="filter-chip {% if selected_class_id == cls.id|stringformat:'s' %}active{% endif %}">
-            {{ cls.name }}
-        </a>
-        {% endfor %}
-    </div>
-
     <div class="feed-layout">
 
-        <aside class="sidebar student-filter-sidebar" id="student-summary-sidebar" aria-label="Фільтри та навігація">
-            {% include 'feed/components/student_class_filter.html' with class_filter_groups=class_groups %}
-
+        <aside class="sidebar student-filter-sidebar" id="student-summary-sidebar" aria-label="Навігація">
             <div class="sidebar-card" style="background:var(--color-bg-secondary);border-left:4px solid var(--color-primary);">
                 <div style="padding:14px 16px;font-size:12px;line-height:1.5;">
                     <div style="font-weight:800;color:var(--color-primary);margin-bottom:6px;font-size:13px;">
@@ -176,6 +162,18 @@
                 </div>
                 {% endfor %}
             </div>
+
+            {% if page_obj.has_other_pages %}
+            <nav aria-label="Сторінки зведення" style="display:flex;align-items:center;justify-content:center;gap:8px;margin-top:16px;flex-wrap:wrap;">
+                {% if page_obj.has_previous %}
+                <a class="btn btn-secondary btn-sm" href="?{{ page_query }}{% if page_query %}&amp;{% endif %}page={{ page_obj.previous_page_number }}">« Попередня</a>
+                {% endif %}
+                <span style="font-size:12.5px;color:var(--color-text-secondary);">Сторінка {{ page_obj.number }} з {{ page_obj.paginator.num_pages }}</span>
+                {% if page_obj.has_next %}
+                <a class="btn btn-secondary btn-sm" href="?{{ page_query }}{% if page_query %}&amp;{% endif %}page={{ page_obj.next_page_number }}">Наступна »</a>
+                {% endif %}
+            </nav>
+            {% endif %}
 
         </div>
 

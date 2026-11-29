@@ -172,8 +172,11 @@ class StateTests(unittest.TestCase):
     def test_keep_count_validation_and_minimum_five_floor(self):
         default_cfg = configuration(self.state, 1, 'personal')
         self.assertEqual(default_cfg['keep_count'], 30)
-        saved = save_config(self.state, 1, 'personal', {'provider': 'nextcloud', 'keep_count': '7'})
+        saved = save_config(self.state, 1, 'personal', {'provider': 'nextcloud', 'keep_count': '7',
+                                                       'confirm_keep_reduction': 'on'})
         self.assertEqual(saved['keep_count'], 7)
+        with self.assertRaises(ValueError):
+            save_config(self.state, 1, 'personal', {'provider': 'nextcloud', 'keep_count': '6'})
         self.assertEqual(page_data(self.state, 1, 'personal')['backup']['keep_count'], 7)
         for bad in ('4', '0', '-3', '', 'abc', '5.5', '366'):
             with self.assertRaises(ValueError):
@@ -279,11 +282,49 @@ class StateTests(unittest.TestCase):
         self.state.notice(1, 'Помилка резервного копіювання / відновлення', 'Збій')
         data = page_data(self.state, 1, 'personal')
         self.assertEqual(data['notices_stats'], {'total': 2, 'unread': 2, 'read': 0, 'unread_errors': 1})
-        self.state.mark_seen(1)
+        self.state.mark_seen(1, 'personal')
         after_read = page_data(self.state, 1, 'personal')
         self.assertEqual(after_read['notices_stats'], {'total': 2, 'unread': 0, 'read': 2, 'unread_errors': 0})
-        self.assertEqual(self.state.clear_notices(1), 2)
+        self.assertEqual(self.state.clear_notices(1, 'personal'), 2)
         self.assertEqual(page_data(self.state, 1, 'personal')['notices_stats'], {'total': 0, 'unread': 0, 'read': 0, 'unread_errors': 0})
+
+    def test_notices_are_scope_specific(self):
+        self.state.notice(1, 'Резервну копію створено', 'personal', scope='personal')
+        self.state.notice(1, 'Помилка резервного копіювання / відновлення', 'server', scope='server')
+        self.assertEqual(len(page_data(self.state, 1, 'personal')['backup_notices']), 1)
+        self.assertEqual(len(page_data(self.state, 1, 'server')['backup_notices']), 1)
+        self.assertEqual(self.state.clear_notices(1, 'personal'), 1)
+        self.assertEqual(len(page_data(self.state, 1, 'personal')['backup_notices']), 0)
+        self.assertEqual(len(page_data(self.state, 1, 'server')['backup_notices']), 1)
+
+    def test_history_is_filtered_by_scope_before_limit(self):
+        personal = self.state.enqueue(1, 'backup', {'config': {'scope': 'personal', 'repository': 'a' * 32}})
+        with self.state.db() as db:
+            db.execute("UPDATE jobs SET status='completed' WHERE id=?", (personal,))
+        for _ in range(31):
+            job = self.state.enqueue(1, 'backup', {'config': {'scope': 'server', 'repository': 'b' * 32}})
+            with self.state.db() as db:
+                db.execute("UPDATE jobs SET status='completed' WHERE id=?", (job,))
+        personal_data = page_data(self.state, 1, 'personal')
+        server_data = page_data(self.state, 1, 'server')
+        self.assertEqual(len(personal_data['jobs']), 1)
+        self.assertEqual(personal_data['jobs_stats']['total'], 1)
+        self.assertEqual(len(server_data['jobs']), 30)
+        self.assertEqual(server_data['jobs_stats']['total'], 30)
+
+    def test_snapshot_cache_survives_history_clear_and_is_scope_specific(self):
+        snapshot = '1700000000000-' + 'a' * 32 + '.zip'
+        self.state.cache_snapshots(1, 'personal', 'a' * 32, [snapshot])
+        self.assertEqual(self.state.cached_snapshots(1, 'personal', 'a' * 32), [snapshot])
+        self.assertEqual(self.state.cached_snapshots(1, 'server', 'a' * 32), [])
+        self.state.clear_history(1, 'personal')
+        self.assertEqual(self.state.cached_snapshots(1, 'personal', 'a' * 32), [snapshot])
+        self.state.save(profile(1, 'personal'), {
+            'provider': 'nextcloud', 'repository': 'a' * 32, 'scope': 'personal',
+            'format': 'incremental', 'materials': True, 'students': True,
+            'student_files': True, 'automatic': False, 'hour': 2, 'frequency': 'daily',
+            'keep_count': 30})
+        self.assertEqual(page_data(self.state, 1, 'personal')['snapshots'], [snapshot])
 
 
 class QueueExecutionTests(unittest.TestCase):
@@ -349,5 +390,23 @@ class QueueExecutionTests(unittest.TestCase):
             self.state.tick(self.adapter)
         self.assertEqual(self.state.history(1)[0]['status'], 'failed')
         self.assertEqual(repo.snapshots(), kept_after_success)
+
+    def test_prune_failure_keeps_backup_completed_with_warning(self):
+        cfg = {**self.config, 'format': 'incremental', 'keep_count': 5}
+        for idx in range(6):
+            with patch('cloud_backup.archive.time.time', return_value=1700000000 + idx * 10):
+                self.state.enqueue(1, 'backup', {'config': cfg})
+                self.state.tick(self.adapter)
+                self.assertEqual(self.state.history(1)[0]['status'], 'completed')
+        with patch.object(self.remote, 'delete', side_effect=OSError('cloud delete failed')):
+            with patch('cloud_backup.archive.time.time', return_value=1700000100):
+                self.state.enqueue(1, 'backup', {'config': cfg})
+                self.state.tick(self.adapter)
+        record = self.state.history(1)[0]
+        self.assertEqual(record['status'], 'completed')
+        result = json.loads(record['result'])
+        self.assertIn('prune_error', result)
+        self.assertEqual(len([p for p in self.remote.objects if p.startswith('snapshots/')]), 6)
+        self.assertTrue(any('Старі знімки не очищено' in n['body'] for n in self.state.notices(1)))
 
 if __name__ == '__main__': unittest.main()

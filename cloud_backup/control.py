@@ -90,6 +90,12 @@ def save_config(state, owner, scope, form):
         config['keep_count'] = keep_count
     else:
         config['keep_count'] = _normalize_keep_count(old.get('keep_count', DEFAULT_KEEP_SNAPSHOTS))
+    previous_keep = old.get('keep_count', DEFAULT_KEEP_SNAPSHOTS)
+    if config['keep_count'] < previous_keep and form.get('confirm_keep_reduction') not in ('1', 'on', 'true', True):
+        raise ValueError(
+            f'Зменшення ліміту до {config["keep_count"]} видалить '
+            f'{previous_keep - config["keep_count"]} старих копій під час наступного успішного резервування. '
+            'Підтвердьте зменшення окремим прапорцем.')
     if any(len(str(v)) > 8000 for v in config.values()):
         raise ValueError('Завелике значення налаштування')
     if config.get('recovery_only'):
@@ -128,7 +134,7 @@ def page_data(state, owner, scope):
     public['needs_connection'] = config['provider'] != 'nextcloud'
     if public['needs_connection']:
         public.update(provider='nextcloud', automatic=False, repository='')
-    history = [row for row in state.history(owner) if row.get('scope','personal') == scope]
+    history = state.history(owner, scope=scope)
     snapshots = []
     for row in history:
         row['result'] = json.loads(row['result'])
@@ -141,10 +147,12 @@ def page_data(state, owner, scope):
         row['summary'] = f"Записів даних: {result.get('records','—')}; об’єктів: {result.get('objects',result.get('records','—'))}; файлів: {result.get('files',result.get('files_count','—'))}; даних: {result.get('original_bytes',0)/1048576:.2f} МіБ; передано: {result.get('uploaded_bytes',0)/1048576:.2f} МіБ; повторно використано: {result.get('reused_bytes',0)/1048576:.2f} МіБ."
         if not snapshots and row['kind'] == 'list' and row['status'] == 'completed' and row['result'].get('repository') == config['repository']:
             snapshots = row['result'].get('snapshots', [])
+    if not snapshots and config.get('repository'):
+        snapshots = state.cached_snapshots(owner, scope, config['repository'])
     if public['needs_connection']:
         snapshots = []
     choices = [{'value':snapshot,'label':datetime.fromtimestamp(int(snapshot.split('-')[0])/1000,ZoneInfo('Europe/Kyiv')).strftime('%d.%m.%Y %H:%M:%S · Київ')} for snapshot in snapshots]
-    raw_notices = state.notices(owner)
+    raw_notices = state.notices(owner, scope=scope)
     notices = []
     for item in raw_notices:
         notice = {**item, 'seen': bool(item.get('seen')), 'tone': _notice_tone(item.get('title'))}

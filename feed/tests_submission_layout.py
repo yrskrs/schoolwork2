@@ -389,3 +389,52 @@ class StudentSubmissionsPortalTests(TestCase):
         self.assertEqual(resp.context['ungraded_count'], 1)
         self.assertContains(resp, 'Canva')
         self.assertNotContains(resp, 'secret123')
+
+    def test_summary_does_not_merge_similar_last_names(self):
+        Submission.objects.create(
+            assignment=self.a1, class_group=self.group, teacher=self.teacher,
+            first_name='Ігор', last_name='Бондар', link='https://scratch.mit.edu/projects/1/')
+        Submission.objects.create(
+            assignment=self.a2, class_group=self.group, teacher=self.teacher,
+            first_name='Ігор', last_name='Бондаренко', link='https://scratch.mit.edu/projects/2/')
+        resp = self.client.get(reverse('student_portal_summary'), {
+            'class': self.group.pk, 'last_name': 'Бондар', 'first_name': 'Ігор'})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context['total_count'], 1)
+        self.assertEqual(resp.context['student_name'], 'Бондар Ігор')
+
+    def test_summary_merges_only_exact_manual_name(self):
+        Submission.objects.create(
+            assignment=self.a1, student=self.student, class_group=self.group,
+            teacher=self.teacher, first_name='Олена', last_name='Шевченко', is_latest_attempt=True)
+        Submission.objects.create(
+            assignment=self.a2, class_group=self.group, teacher=self.teacher,
+            first_name='Олена', last_name='Шевченко', is_latest_attempt=True)
+        resp = self.client.get(reverse('student_portal_summary') +
+                               f'?student_id={self.student.pk}')
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context['total_count'], 2)
+        self.assertEqual(resp.context['student_name'], 'Шевченко Олена')
+
+    def test_summary_name_query_requires_class_for_single_name(self):
+        resp = self.client.get(reverse('student_portal_summary'), {'last_name': 'Бондар'})
+        self.assertEqual(resp.status_code, 404)
+
+    def test_summary_name_query_is_length_bounded(self):
+        Submission.objects.create(
+            assignment=self.a1, class_group=self.group, teacher=self.teacher,
+            first_name='Ігор', last_name='Бондар', is_latest_attempt=True)
+        resp = self.client.get(reverse('student_portal_summary'), {
+            'class': self.group.pk, 'last_name': 'Б' * 5000, 'first_name': 'І' * 5000})
+        self.assertEqual(resp.status_code, 404)
+
+    def test_summary_rework_suffix_is_not_counted_as_graded(self):
+        Submission.objects.create(
+            assignment=self.a1, student=self.student, class_group=self.group,
+            teacher=self.teacher, first_name='Олена', last_name='Шевченко',
+            grade='Доопрацювати!', is_latest_attempt=True)
+        resp = self.client.get(reverse('student_portal_summary') +
+                               f'?student_id={self.student.pk}')
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context['rework_count'], 1)
+        self.assertEqual(resp.context['graded_count'], 0)

@@ -59,6 +59,7 @@ from django.db.models import Q, Sum, Count
 from django.db import transaction
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 from django.views.decorators.clickjacking import xframe_options_exempt, xframe_options_sameorigin
 from django.views.decorators.csrf import csrf_exempt
@@ -106,7 +107,7 @@ logger = logging.getLogger(__name__)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 from .access_control import (scope_assignments, scope_classes, scope_students, scope_submissions,
-    bind_submission_form, link_for, scope_duplicate_info)
+    bind_submission_form, link_for, scope_duplicate_info, can_view_raw_submission_link)
 
 
 def get_teacher_or_none(request):
@@ -740,14 +741,31 @@ def student_submissions_portal(request):
 
 def _portal_submission_grade_status(sub):
     """Класифікує статус перевірки роботи для публічної статистики учня без розкриття балу."""
-    raw_grade = str(getattr(sub, 'grade', '') or '').strip()
-    if not raw_grade:
-        return 'ungraded'
-    if raw_grade.lower() in {'доопрацювати', 'доопрацювання', 'д'}:
+    if sub.is_rework_grade():
         return 'rework'
-    return 'graded'
+    return 'graded' if str(getattr(sub, 'grade', '') or '').strip() else 'ungraded'
 
 
+def _portal_query_text(value, limit=60):
+    """Обмежує користувацький текст у публічному запиті (захист від повільного пошуку)."""
+    return str(value or '').strip()[:limit]
+
+
+def _portal_name_matches(last_query, first_query, sub):
+    """Строгий збіг ПІБ для зведення: без difflib і без злиття схожих прізвищ."""
+    from .student_matcher import normalized_student_name
+    q_last, q_first = normalized_student_name(last_query, first_query)
+    s_last, s_first = normalized_student_name(sub.last_name, sub.first_name)
+    if q_last and q_first:
+        return (q_last, q_first) == (s_last, s_first) or (q_last, q_first) == (s_first, s_last)
+    if q_last:
+        return q_last in {s_last, s_first}
+    if q_first:
+        return q_first in {s_last, s_first}
+    return False
+
+
+@never_cache
 def student_portal_summary(request):
     """
     Публічна зведена сторінка учня з порталу «Здані роботи»:
@@ -755,7 +773,7 @@ def student_portal_summary(request):
     - Перелічує всі здані роботи з датами та статусом (без оцінок і без повних посилань).
     """
     import uuid
-    from .student_matcher import is_same_student_identity
+    from .student_matcher import same_student_exact
 
     class_groups = scope_classes(request, teaching_classes(ClassGroup.objects.all())).order_by('grade', 'letter', 'name')
     base_qs = scope_submissions(
@@ -766,11 +784,11 @@ def student_portal_summary(request):
         .order_by('-submitted_at'),
     )
 
-    student_id = (request.GET.get('student_id') or '').strip()
-    outside_id = (request.GET.get('outside_id') or '').strip()
-    class_id = (request.GET.get('class') or '').strip()
-    last_name = (request.GET.get('last_name') or '').strip()
-    first_name = (request.GET.get('first_name') or '').strip()
+    student_id = _portal_query_text(request.GET.get('student_id'), 24)
+    outside_id = _portal_query_text(request.GET.get('outside_id'), 40)
+    class_id = _portal_query_text(request.GET.get('class'), 12)
+    last_name = _portal_query_text(request.GET.get('last_name'))
+    first_name = _portal_query_text(request.GET.get('first_name'))
 
     student_obj = None
     student_class = None
@@ -783,15 +801,19 @@ def student_portal_summary(request):
         student_obj = get_object_or_404(Student.objects.select_related('class_group'), pk=int(student_id))
         if not scope_classes(request, ClassGroup.objects.filter(pk=student_obj.class_group_id)).exists():
             raise Http404('Учня не знайдено.')
+        link = link_for(request)
+        if (link and getattr(link, 'kind', '') == 'student' and link.student_id
+                and link.student_id != student_obj.pk):
+            raise Http404('Профіль учня не знайдено.')
         student_name = f"{student_obj.last_name} {student_obj.first_name}".strip()
         student_class = student_obj.class_group
-        direct_qs = base_qs.filter(student_id=student_obj.pk)
-        matched_subs = list(direct_qs)
+        matched_subs = list(base_qs.filter(student_id=student_obj.pk))
         seen_ids = {s.pk for s in matched_subs}
-        for sub in base_qs.filter(student__isnull=True, outside_student_id__isnull=True, class_group_id=student_obj.class_group_id):
-            if sub.pk not in seen_ids and is_same_student_identity(
-                student_obj.last_name, student_obj.first_name, sub.last_name, sub.first_name
-            ):
+        # Ручні здачі без student_id зіставляємо лише за точним ПІБ у тому самому класі.
+        for sub in base_qs.filter(student__isnull=True, outside_student_id__isnull=True,
+                                 class_group_id=student_obj.class_group_id):
+            if (sub.pk not in seen_ids and same_student_exact(
+                    student_obj.last_name, student_obj.first_name, sub.last_name, sub.first_name)):
                 matched_subs.append(sub)
                 seen_ids.add(sub.pk)
         matched_subs.sort(key=lambda s: s.submitted_at, reverse=True)
@@ -811,12 +833,17 @@ def student_portal_summary(request):
     else:
         if not (last_name or first_name):
             raise Http404('Учня не вказано.')
+        if not class_id.isdigit() and not (last_name and first_name):
+            raise Http404('Уточніть клас або вкажіть ім’я та прізвище.')
         qs = base_qs
         if class_id.isdigit():
             qs = qs.filter(class_group_id=int(class_id))
-        for sub in qs:
-            if is_same_student_identity(last_name, first_name, sub.last_name, sub.first_name):
-                matched_subs.append(sub)
+        # Дешевий попередній фільтр у БД; остаточне рішення — строгий _portal_name_matches.
+        if last_name:
+            qs = qs.filter(Q(last_name__iexact=last_name) | Q(first_name__iexact=last_name))
+        if first_name:
+            qs = qs.filter(Q(first_name__iexact=first_name) | Q(last_name__iexact=first_name))
+        matched_subs = [sub for sub in qs if _portal_name_matches(last_name, first_name, sub)]
         if not matched_subs:
             raise Http404('Зданих робіт учня не знайдено.')
         student_name = f"{matched_subs[0].last_name} {matched_subs[0].first_name}".strip() or f"{last_name} {first_name}".strip()
@@ -854,6 +881,9 @@ def student_portal_summary(request):
 
     total_count = len(submission_rows)
     ungraded_count = rework_count + ungraded_only_count
+    page_obj = Paginator(submission_rows, 50).get_page(request.GET.get('page'))
+    page_params = request.GET.copy()
+    page_params.pop('page', None)
 
     return render(request, 'feed/student_portal_summary.html', {
         'student_name': student_name,
@@ -864,7 +894,9 @@ def student_portal_summary(request):
         'graded_count': graded_count,
         'ungraded_count': ungraded_count,
         'rework_count': rework_count,
-        'submission_rows': submission_rows,
+        'submission_rows': page_obj,
+        'page_obj': page_obj,
+        'page_query': page_params.urlencode(),
     })
 
 
@@ -3531,6 +3563,7 @@ def submission_detail(request, submission_id):
         'ai_check_already_used': ai_check_already_used,
         'dup_info': dup_info,
         'is_teacher': is_teacher,
+        'show_raw_link': can_view_raw_submission_link(request, submission),
     })
 
 

@@ -433,9 +433,18 @@
                         <span style="font-size:24px;">🔗</span>
                         <div>
                             <div style="font-size:11px;color:var(--color-text-muted);font-weight:700;">ПОСИЛАННЯ:</div>
+                            {% if show_raw_link %}
                             <a href="{{ submission.link }}" target="_blank" rel="noopener noreferrer" style="font-weight:700;color:var(--color-primary);font-size:14px;word-break:break-all;">
                                 {{ submission.link }} ↗
                             </a>
+                            {% else %}
+                            <div style="font-weight:700;color:var(--color-text-primary);font-size:14px;">
+                                {{ submission.get_link_service_label }}
+                            </div>
+                            <div style="font-size:11.5px;color:var(--color-text-secondary);margin-top:2px;line-height:1.4;">
+                                Адресу приховано: перейти за чужим посиланням може лише автор роботи або вчитель.
+                            </div>
+                            {% endif %}
                         </div>
                     </div>
                     {% endif %}

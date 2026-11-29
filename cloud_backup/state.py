@@ -37,8 +37,14 @@ class State:
               result TEXT NOT NULL DEFAULT '{}', error TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL DEFAULT 'personal');
             CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner,created);
             CREATE TABLE IF NOT EXISTS notices(id TEXT PRIMARY KEY, owner TEXT, title TEXT, body TEXT,
-              created REAL, seen INTEGER NOT NULL DEFAULT 0);
+              created REAL, seen INTEGER NOT NULL DEFAULT 0, scope TEXT NOT NULL DEFAULT 'personal');
+            CREATE TABLE IF NOT EXISTS snapshot_cache(owner TEXT NOT NULL, scope TEXT NOT NULL,
+              repository TEXT NOT NULL, value TEXT NOT NULL, updated REAL NOT NULL,
+              PRIMARY KEY(owner,scope,repository));
             ''')
+            notice_columns = {row[1] for row in db.execute('PRAGMA table_info(notices)')}
+            if 'scope' not in notice_columns:
+                db.execute("ALTER TABLE notices ADD COLUMN scope TEXT NOT NULL DEFAULT 'personal'")
         os.chmod(self.root/'control.sqlite3', 0o600)
 
     @contextlib.contextmanager
@@ -79,9 +85,18 @@ class State:
             db.execute('UPDATE jobs SET scope=?, result=? WHERE id=?', (payload.get('config',{}).get('scope','personal'), json.dumps({'repository':payload.get('config',{}).get('repository')}),job))
         return job
 
-    def history(self, owner):
+    def history(self, owner, scope=None, limit=30):
+        sql = 'SELECT id,kind,status,created,updated,result,error,scope FROM jobs WHERE owner=?'
+        params = [str(owner)]
+        if scope is not None:
+            sql += ' AND scope=?'
+            params.append(str(scope))
+        sql += ' ORDER BY created DESC'
+        if limit is not None:
+            sql += ' LIMIT ?'
+            params.append(limit)
         with self.db() as db:
-            return [dict(r) for r in db.execute('SELECT id,kind,status,created,updated,result,error,scope FROM jobs WHERE owner=? ORDER BY created DESC LIMIT 30', (str(owner),))]
+            return [dict(r) for r in db.execute(sql, params)]
 
     def progress(self, job, **result):
         with self.db() as db:
@@ -89,23 +104,61 @@ class State:
             previous = json.loads(row[0]) if row else {}
             db.execute('UPDATE jobs SET result=?,updated=? WHERE id=?', (json.dumps({**previous,**result}), time.time(), job))
 
-    def notice(self, owner, title, body, notice_id=None):
+    def notice(self, owner, title, body, notice_id=None, scope='personal'):
         with self.db() as db:
-            db.execute('INSERT OR IGNORE INTO notices(id,owner,title,body,created) VALUES(?,?,?,?,?)',
-                       (notice_id or uuid.uuid4().hex, str(owner), title, body, time.time()))
+            db.execute('INSERT OR IGNORE INTO notices(id,owner,title,body,created,scope) VALUES(?,?,?,?,?,?)',
+                       (notice_id or uuid.uuid4().hex, str(owner), title, body, time.time(), str(scope or 'personal')))
 
-    def notices(self, owner):
+    def notices(self, owner, scope=None):
+        sql = 'SELECT * FROM notices WHERE owner=?'
+        params = [str(owner)]
+        if scope is not None:
+            sql += ' AND scope=?'
+            params.append(str(scope))
+        sql += ' ORDER BY created DESC LIMIT 30'
         with self.db() as db:
-            return [dict(r) for r in db.execute('SELECT * FROM notices WHERE owner=? ORDER BY created DESC LIMIT 30', (str(owner),))]
+            return [dict(r) for r in db.execute(sql, params)]
 
-    def mark_seen(self, owner):
+    def mark_seen(self, owner, scope=None):
+        sql = 'UPDATE notices SET seen=1 WHERE owner=?'
+        params = [str(owner)]
+        if scope is not None:
+            sql += ' AND scope=?'
+            params.append(str(scope))
         with self.db() as db:
-            db.execute('UPDATE notices SET seen=1 WHERE owner=?',(str(owner),))
+            db.execute(sql, params)
 
-    def clear_notices(self, owner):
+    def clear_notices(self, owner, scope=None):
+        sql = 'DELETE FROM notices WHERE owner=?'
+        params = [str(owner)]
+        if scope is not None:
+            sql += ' AND scope=?'
+            params.append(str(scope))
         with self.db() as db:
-            cursor = db.execute('DELETE FROM notices WHERE owner=?', (str(owner),))
+            cursor = db.execute(sql, params)
             return cursor.rowcount
+
+    def cache_snapshots(self, owner, scope, repository, snapshots):
+        """Зберігає останній список знімків незалежно від історії операцій."""
+        with self.db() as db:
+            db.execute(
+                'INSERT INTO snapshot_cache(owner,scope,repository,value,updated) VALUES(?,?,?,?,?) '
+                'ON CONFLICT(owner,scope,repository) DO UPDATE SET value=excluded.value,updated=excluded.updated',
+                (str(owner), str(scope or 'personal'), str(repository), json.dumps(list(snapshots)), time.time()))
+
+    def cached_snapshots(self, owner, scope, repository):
+        with self.db() as db:
+            row = db.execute(
+                'SELECT value FROM snapshot_cache WHERE owner=? AND scope=? AND repository=?',
+                (str(owner), str(scope or 'personal'), str(repository))).fetchone()
+        if not row:
+            return []
+        try:
+            value = json.loads(row[0])
+        except (TypeError, ValueError):
+            return []
+        return value if isinstance(value, list) else []
+
 
     def clear_history(self, owner, scope=None):
         import re
@@ -148,12 +201,12 @@ class State:
             if not acquired: return
             self.cleanup()
             with self.db() as db:
-                interrupted = db.execute("SELECT id,owner FROM jobs WHERE status='running'").fetchall()
+                interrupted = db.execute("SELECT id,owner,scope FROM jobs WHERE status='running'").fetchall()
                 for row in interrupted:
                     db.execute("UPDATE jobs SET status='failed',error=?,updated=? WHERE id=?", ('Операцію перервано перезапуском. Попередні завершені копії збережено; запустіть повторно.', time.time(), row['id']))
                 configs = db.execute('SELECT owner,value FROM configs WHERE due<=?', (time.time(),)).fetchall()
             for row in interrupted:
-                self.notice(row['owner'], 'Резервування перервано', 'Повторіть операцію. Попередні завершені копії збережено.', row['id'])
+                self.notice(row['owner'], 'Резервування перервано', 'Повторіть операцію. Попередні завершені копії збережено.', row['id'], scope=row['scope'])
                 try: adapter.notify(row['owner'], 'Резервування перервано', 'Повторіть операцію. Попередні завершені копії збережено.')
                 except Exception: pass
             for row in configs:
@@ -161,7 +214,7 @@ class State:
                 if config.get('provider') != 'nextcloud':
                     config['automatic'] = False
                     self.save(row['owner'], config)
-                    self.notice(row['owner'].split('/')[0], 'Розклад резервування вимкнено', 'Налаштуйте Nextcloud і збережіть розклад повторно.')
+                    self.notice(row['owner'].split('/')[0], 'Розклад резервування вимкнено', 'Налаштуйте Nextcloud і збережіть розклад повторно.', scope=config.get('scope', 'personal'))
                     continue
                 try:
                     self.enqueue(row['owner'].split('/')[0], 'backup', {'config': config})
@@ -174,7 +227,8 @@ class State:
                 if not row:
                     return
                 db.execute("UPDATE jobs SET status='running',updated=? WHERE id=?", (time.time(), row['id']))
-            from .archive import DEFAULT_KEEP_SNAPSHOTS, MIN_KEEP_SNAPSHOTS, Repository
+            from .archive import (DEFAULT_KEEP_SNAPSHOTS, MAX_KEEP_SNAPSHOTS,
+                                  MIN_KEEP_SNAPSHOTS, Repository)
             from .remote import transport
             try:
                 payload = self.unseal(row['payload'])
@@ -187,17 +241,30 @@ class State:
                     with adapter.snapshot(row['owner'], config) as entries:
                         result = repo.backup(entries, config['scope'], config['format'], lambda **kw: self.progress(row['id'], **kw))
                     try:
-                        keep_count = max(MIN_KEEP_SNAPSHOTS, int(config.get('keep_count', DEFAULT_KEEP_SNAPSHOTS)))
+                        keep_count = int(config.get('keep_count', DEFAULT_KEEP_SNAPSHOTS))
                     except (ValueError, TypeError):
                         keep_count = DEFAULT_KEEP_SNAPSHOTS
-                    pruned = repo.prune(keep_count=keep_count)
+                    keep_count = min(MAX_KEEP_SNAPSHOTS, max(MIN_KEEP_SNAPSHOTS, keep_count))
+                    pruned, prune_error = [], ''
+                    try:
+                        pruned = repo.prune(keep_count=keep_count)
+                    except Exception:
+                        # Копія вже створена й перевірена. Помилка видалення старих
+                        # знімків не повинна перетворювати успішний backup на failed.
+                        prune_error = 'Старі знімки не очищено; повторіть очищення пізніше.'
                     if pruned:
                         result['pruned_count'] = len(pruned)
+                    if prune_error:
+                        result['prune_error'] = prune_error
+                    self.progress(row['id'], **result)
                     title = 'Резервну копію створено'
                     body = f"Об’єктів: {result['objects']}; даних: {result['original_bytes']} байт; передано: {result['uploaded_bytes']} байт; повторно використано: {result['reused_bytes']} байт."
+                    if prune_error:
+                        body += f' {prune_error}'
                 elif row['kind'] == 'list':
                     repo.open(False, config['scope'])
                     result = {'snapshots': repo.snapshots()}
+                    self.cache_snapshots(row['owner'], row['scope'], config['repository'], result['snapshots'])
                     title, body = 'Хмарні копії знайдено', f"Доступно копій: {len(result['snapshots'])}"
                 elif row['kind'] in ('verify', 'restore', 'download'):
                     from .staging import recovery
@@ -221,7 +288,7 @@ class State:
                 self.progress(row['id'], **result)
                 with self.db() as db:
                     db.execute("UPDATE jobs SET status='completed',updated=? WHERE id=?", (time.time(), row['id']))
-                self.notice(row['owner'], title, body, row['id'])
+                self.notice(row['owner'], title, body, row['id'], scope=row['scope'])
                 try:
                     if row['kind']=='restore' and config['scope']=='server' and hasattr(adapter,'notify_restored'):
                         adapter.notify_restored(title,body)
@@ -234,7 +301,7 @@ class State:
                 detail = str(error) if type(error) is ValueError else 'Операція не завершена. Перевірте пароль, мережу, доступ до хмари та сумісність версій. Повторіть запуск.'
                 with self.db() as db:
                     db.execute("UPDATE jobs SET status='failed',error=?,updated=? WHERE id=?", (detail[:600], time.time(), row['id']))
-                self.notice(row['owner'], 'Помилка резервного копіювання / відновлення', detail[:600], row['id'])
+                self.notice(row['owner'], 'Помилка резервного копіювання / відновлення', detail[:600], row['id'], scope=row['scope'])
                 try: adapter.notify(row['owner'], 'Помилка резервного копіювання / відновлення', detail[:600])
                 except Exception: pass
 

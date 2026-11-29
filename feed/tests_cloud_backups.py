@@ -257,9 +257,14 @@ class CloudBackupRoutesTests(TestCase):
         page = self.client.get('/teacher/backups')
         self.assertContains(page, 'id="backup-keep-count"')
         self.assertContains(page, 'min="5"')
+        # Зменшення ліміту без підтвердження не зберігається.
         self.backup_post(action='save', provider='nextcloud', url='https://cloud.example',
                          username='teacher', app_password='secret', keep_count='8')
         key = profile(Adapter.owner(self.teacher), 'personal')
+        self.assertEqual(self.store.config(key).get('keep_count', 30), 30)
+        self.backup_post(action='save', provider='nextcloud', url='https://cloud.example',
+                         username='teacher', app_password='secret', keep_count='8',
+                         confirm_keep_reduction='on')
         self.assertEqual(self.store.config(key)['keep_count'], 8)
         self.assertEqual(self.client.get('/teacher/backups/status').json()['backup']['keep_count'], 8)
         self.assertContains(self.client.get('/teacher/backups'), 'value="8"')

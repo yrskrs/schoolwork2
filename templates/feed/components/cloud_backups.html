@@ -128,7 +128,11 @@
 </summary>
 <div class="backup-panel-body">
 <label><input type="checkbox" name="automatic" {% if backup.automatic %}checked{% endif %}>Увімкнути автоматичне резервування</label>
-<div class="backup-grid"><div><label for="backup-frequency">Періодичність</label><select id="backup-frequency" name="frequency"><option value="daily" {% if backup.frequency == 'daily' %}selected{% endif %}>Щодня</option><option value="weekly" {% if backup.frequency == 'weekly' %}selected{% endif %}>Щопонеділка</option></select></div><div><label for="backup-hour">Година за Києвом · 0–23</label><input id="backup-hour" name="hour" type="number" min="0" max="23" value="{{ backup.hour }}"></div><div><label for="backup-keep-count">Збережених копій на диску · мін. 5</label><input id="backup-keep-count" name="keep_count" type="number" min="5" max="365" step="1" value="{{ backup.keep_count }}"></div></div>
+<div class="backup-grid"><div><label for="backup-frequency">Періодичність</label><select id="backup-frequency" name="frequency"><option value="daily" {% if backup.frequency == 'daily' %}selected{% endif %}>Щодня</option><option value="weekly" {% if backup.frequency == 'weekly' %}selected{% endif %}>Щопонеділка</option></select></div><div><label for="backup-hour">Година за Києвом · 0–23</label><input id="backup-hour" name="hour" type="number" min="0" max="23" value="{{ backup.hour }}"></div><div><label for="backup-keep-count">Збережених копій на диску · мін. 5</label><input id="backup-keep-count" name="keep_count" type="number" min="5" max="365" step="1" value="{{ backup.keep_count }}" data-current-keep-count="{{ backup.keep_count }}"></div></div>
+<label id="backup-keep-reduction-label" style="margin-top:10px;padding:10px 12px;border:1px solid color-mix(in srgb, var(--warn) 45%, transparent);background:var(--tint-warning);border-radius:8px;">
+  <input type="checkbox" id="backup-confirm-keep-reduction" name="confirm_keep_reduction">
+  Підтверджую зменшення ліміту: наступне успішне резервування видалить старі копії понад новий ліміт.
+</label>
 <p class="backup-note">Розклад працює, поки сервер і фоновий процес увімкнені. Після простою виконається один пропущений запуск. На диску сховища зберігається вказана кількість останніх успішних копій (мінімум 5 — для ручних і автоматичних запусків); старіші знімки видаляються після успішного створення нової копії. Блоки інкрементальних копій зберігаються для цілісності сховища; зайняте місце може перевищувати розмір останньої копії.</p>
 </div>
 </details>
@@ -264,8 +268,22 @@ const statusIcons={completed:'✓',failed:'✕',running:'⏳',queued:'🕒'};
 const statusBadgeClass={completed:'is-success',failed:'is-error',running:'is-warn',queued:'is-info'};
 const bytes=n=>new Intl.NumberFormat('uk-UA',{maximumFractionDigits:2}).format((n||0)/1048576)+' МіБ';
 const pill=(text,cls)=>{const s=document.createElement('span');s.className='backup-badge-pill'+(cls?' '+cls:'');s.textContent=text;return s};
-const noticeTone=n=>n.tone||((String(n.title||'').toLowerCase().match(/помил|перерван|вимкнен|не вда/))?'error':((String(n.title||'').toLowerCase().match(/створено|завершено|перевірено|знайдено|підготовлено/))?'success':'info'));
+const noticeTone=n=>n.tone||'info';
 const fmtTime=ts=>ts?new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(ts*1000)).replace(',',''):'';
+const keepInput=document.getElementById('backup-keep-count');
+const reductionLabel=document.getElementById('backup-keep-reduction-label');
+const reductionCheck=document.getElementById('backup-confirm-keep-reduction');
+if(keepInput&&reductionLabel&&reductionCheck){
+  const current=Number(keepInput.dataset.currentKeepCount||keepInput.value)||0;
+  const syncReduction=()=>{
+    const next=Number(keepInput.value)||0;
+    const reducing=next>0&&next<current;
+    reductionLabel.style.display=reducing?'block':'none';
+    if(!reducing)reductionCheck.checked=false;
+  };
+  keepInput.addEventListener('input',syncReduction);
+  syncReduction();
+}
 
 function renderJobs(jobs,stats){
   const badges=document.getElementById('backup-jobs-summary-badges');

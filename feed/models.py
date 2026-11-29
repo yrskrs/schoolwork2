@@ -2962,6 +2962,11 @@ class Submission(models.Model):
         from .utils import describe_link_service
         return describe_link_service(self.link)
 
+    def is_rework_grade(self):
+        """True для будь-якого формулювання «Доопрацювати» (з пунктуацією/суфіксом)."""
+        value = str(self.grade or '').strip().casefold()
+        return value.startswith('доопрац') or value in {'д', 'доопр'}
+
     def get_portal_summary_query(self):
         """Повертає query-рядок для переходу на публічну сторінку статистики учня."""
         from urllib.parse import urlencode

@@ -83,6 +83,31 @@ def scope_students(request, queryset):
     return queryset.filter(class_group__in=scope_classes(request, ClassGroup.objects.all()))
 
 
+def can_view_raw_submission_link(request, submission):
+    """Чи можна показати повний URL прикріпленого посилання цієї здачі.
+
+    Вчитель бачить завжди. Учень за персональним посиланням — лише власну
+    роботу. Для клас-/site-посилань і відкритого доступу без ідентифікації
+    показується лише назва сервісу, щоб однокласники не переходили за чужими
+    короткими посиланнями.
+    """
+    if is_teacher(request):
+        return True
+    link = link_for(request)
+    if link and getattr(link, 'kind', '') == 'student':
+        if link.student_id and link.student_id == submission.student_id:
+            return True
+        # Ручні здачі без student_id: дозволяємо лише точний збіг ПІБ.
+        if not submission.student_id and getattr(link, 'student', None):
+            from .student_matcher import same_student_exact
+            owner = link.student
+            if same_student_exact(owner.last_name, owner.first_name,
+                                  submission.last_name, submission.first_name):
+                return True
+    session = getattr(request, 'session', None)
+    return bool(session and session.get('last_submission_id') == submission.pk)
+
+
 def scope_submissions(request, queryset):
     link = link_for(request)
     if not link or link.kind == 'site' or not getattr(link, 'restrict_access', True):

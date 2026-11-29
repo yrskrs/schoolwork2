@@ -23,6 +23,17 @@ def _without_technical_audit(value):
     return _TECHNICAL_AUDIT_BLOCK.sub('', value).strip()
 
 
+def _truncate_text(value, limit):
+    """Обрізає текст, не залишаючи незакритий HTML-тег у кінці."""
+    if len(value) <= limit:
+        return value
+    cut = value[:limit - 1]
+    last_open, last_close = cut.rfind('<'), cut.rfind('>')
+    if last_open > last_close:
+        cut = cut[:last_open]
+    return cut.rsplit(' ', 1)[0].rstrip(' ,;:') + '…'
+
+
 def _short_text(value, limit):
     if not isinstance(value, str):
         return ''
@@ -34,7 +45,7 @@ def _short_text(value, limit):
     if re.fullmatch(r'\d+(?:[.,]\d+)?', value):
         return ''
     if len(value) > limit:
-        value = value[:limit - 1].rsplit(' ', 1)[0].rstrip(' ,;:') + '…'
+        value = _truncate_text(value, limit)
     return value
 
 
@@ -204,7 +215,7 @@ def get_student_feedback_sections(result=None, text='', grade=None, level=None):
         parts = student_feedback_parts(result=result, text=text)
         grade_reason = parts.get('summary') or ''
     if len(grade_reason) > 240:
-        grade_reason = grade_reason[:239].rsplit(' ', 1)[0].rstrip(' ,;:') + '…'
+        grade_reason = _truncate_text(grade_reason, 240)
 
     # 3. Рекомендація учню
     recommendation = ''
@@ -227,7 +238,7 @@ def get_student_feedback_sections(result=None, text='', grade=None, level=None):
         if parts.get('strengths'):
             recommendation = parts['strengths'][0]
     if len(recommendation) > 220:
-        recommendation = recommendation[:219].rsplit(' ', 1)[0].rstrip(' ,;:') + '…'
+        recommendation = _truncate_text(recommendation, 220)
     if not recommendation:
         recommendation = "Звертай увагу на правильність оформлення та дотримуйся рекомендацій учителя."
 

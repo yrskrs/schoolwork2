@@ -603,6 +603,32 @@ class PolicyTests(SimpleTestCase):
         policy = assessment_policy(criteria, groups)
         self.assertFalse(policy['blocked'])
         self.assertTrue(policy['partial'])
+        self.assertEqual(policy['blocking_strategy'], 'groups')
+        self.assertEqual(policy['groups_ratio'], 0.0)
+        self.assertEqual(policy['criteria_ratio'], 1.0)
+
+    def test_assessed_groups_do_not_override_unreadable_main_material(self):
+        policy = assessment_policy(
+            [{'status': 'unverifiable'}],
+            [{'code': 'ГР 1', 'status': 'assessed', 'grade': 8}],
+            main_unreadable=True)
+        self.assertTrue(policy['blocked'])
+
+    def test_unverifiable_majority_of_groups_blocks_even_with_criteria(self):
+        criteria = [{'status': 'completed'}] * 4
+        groups = [{'code': 'ГР 1', 'status': 'unverifiable'},
+                  {'code': 'ГР 2', 'status': 'unverifiable'},
+                  {'code': 'ГР 3', 'status': 'unverifiable'}]
+        policy = assessment_policy(criteria, groups)
+        self.assertTrue(policy['blocked'])
+        self.assertEqual(policy['blocking_strategy'], 'groups')
+
+    def test_all_groups_not_applicable_falls_back_to_criteria(self):
+        policy = assessment_policy(
+            [{'status': 'unverifiable'}, {'status': 'unverifiable'}],
+            [{'code': 'ГР 1', 'status': 'not_applicable'}])
+        self.assertTrue(policy['blocked'])
+        self.assertEqual(policy['blocking_strategy'], 'criteria')
 
     def test_html_submission_gets_verified_text_document_passport(self):
         import tempfile

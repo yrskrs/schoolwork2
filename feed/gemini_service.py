@@ -7652,43 +7652,13 @@ def evaluate_submission_with_gemini(submission, custom_prompt=None, ai_settings=
                     synced_crit_results = []
                     matched_raw_indices = set()
 
-                    def _crit_tokens(text):
-                        stop = {'та', 'і', 'й', 'в', 'у', 'з', 'із', 'до', 'на', 'по', 'для', 'за', 'що', 'як', 'або'}
-                        return {t for t in re.findall(r'[^\W_]+', str(text or '').lower())
-                                if len(t) >= 2 and t not in stop}
-
                     for cr in plan_criteria:
                         c_name = cr['name'] if isinstance(cr, dict) else str(cr)
-                        c_lower = c_name.lower().strip()
-                        found_res = None
-                        if isinstance(raw_crit_results, list):
-                            for idx, r in enumerate(raw_crit_results):
-                                if idx in matched_raw_indices or not isinstance(r, dict):
-                                    continue
-                                r_crit = str(r.get('criterion') or r.get('title') or '').lower().strip()
-                                if r_crit and (c_lower in r_crit or r_crit in c_lower):
-                                    found_res = dict(r)
-                                    matched_raw_indices.add(idx)
-                                    break
-                            if not found_res:
-                                c_tokens = _crit_tokens(c_lower)
-                                best_idx = None
-                                best_overlap = 0
-                                for idx, r in enumerate(raw_crit_results):
-                                    if idx in matched_raw_indices or not isinstance(r, dict):
-                                        continue
-                                    r_tokens = _crit_tokens(r.get('criterion') or r.get('title') or '')
-                                    overlap = len(c_tokens & r_tokens)
-                                    if overlap > best_overlap:
-                                        min_len = min(len(c_tokens), len(r_tokens))
-                                        max_tok_len = max((len(t) for t in (c_tokens & r_tokens)), default=0)
-                                        if overlap >= 2 or (overlap == 1 and min_len == 1 and max_tok_len >= 4):
-                                            best_overlap = overlap
-                                            best_idx = idx
-                                if best_idx is not None:
-                                    found_res = dict(raw_crit_results[best_idx])
-                                    matched_raw_indices.add(best_idx)
-                        if not found_res:
+                        found_idx = best_criteria_match(c_name, raw_crit_results, matched_raw_indices)
+                        if found_idx is not None:
+                            found_res = dict(raw_crit_results[found_idx])
+                            matched_raw_indices.add(found_idx)
+                        else:
                             found_res = {
                                 'criterion': c_name, 'status': 'unverifiable',
                                 'evidence': 'ШІ не навів доказів перевірки цього критерію.',
@@ -10683,3 +10653,80 @@ def analyze_assignment_task_understanding(assignment, force_refresh=False, sourc
         'cached': False,
         'updated_at': timezone.localtime(assignment.ai_task_understanding_updated_at).strftime('%d.%m.%Y о %H:%M') if assignment.ai_task_understanding_updated_at else None
     }
+
+
+_CRIT_STOP_WORDS = frozenset({
+    'та', 'і', 'й', 'в', 'у', 'з', 'із', 'до', 'на', 'по', 'для', 'за', 'що', 'як',
+    'або', 'це', 'цей', 'ця', 'ці', 'той', 'того', 'так', 'які', 'який', 'яка',
+    'яке', 'від', 'при', 'без', 'під', 'над', 'між', 'через', 'може', 'бути', 'має',
+})
+_CRIT_SUFFIXES = (
+    'ування', 'ювання', 'ання', 'ення', 'ями', 'ами', 'ів', 'їв', 'ей',
+    'ам', 'ям', 'ах', 'ях', 'ом', 'ем', 'ою', 'ею', 'ий', 'ій',
+    'а', 'я', 'у', 'ю', 'и', 'і', 'е', 'о',
+)
+
+
+def crit_tokens(text):
+    """Токени критерію з простою нормалізацією українських закінчень."""
+    tokens = set()
+    for raw in re.findall(r'[^\W_]+', str(text or '').casefold()):
+        if len(raw) < 2 or raw in _CRIT_STOP_WORDS:
+            continue
+        stem = raw
+        for suffix in _CRIT_SUFFIXES:
+            if stem.endswith(suffix) and len(stem) - len(suffix) >= 3:
+                stem = stem[:-len(suffix)]
+                break
+        if len(stem) >= 2:
+            tokens.add(stem)
+    return tokens
+
+
+def _crit_text(value):
+    return re.sub(r'\s+', ' ', str(value or '').casefold()).strip()
+
+
+def best_criteria_match(plan_name, raw_results, used_indices=None):
+    """Індекс найкращого рядка ``criteria_results`` для критерію плану.
+
+    Спочатку — безпечний точний/підрядковий збіг для назв довжиною ≥3.
+    Далі — Jaccard за нормалізованими токенами: потрібно ≥2 спільні токени
+    та коефіцієнт ≥0.6 (або повний збіг одного токена). Це відсікає хибні
+    збіги на кшталт «цикли»/«умови», але знаходить «теги»/«тегів».
+    """
+    used = used_indices or set()
+    if not isinstance(raw_results, list):
+        return None
+    target = _crit_text(plan_name)
+    if not target:
+        return None
+    for idx, row in enumerate(raw_results):
+        if idx in used or not isinstance(row, dict):
+            continue
+        candidate = _crit_text(row.get('criterion') or row.get('title') or '')
+        if not candidate:
+            continue
+        if target == candidate or (len(target) >= 3 and (target in candidate or candidate in target)):
+            return idx
+    target_tokens = crit_tokens(target)
+    if not target_tokens:
+        return None
+    best_idx, best_score = None, 0.0
+    for idx, row in enumerate(raw_results):
+        if idx in used or not isinstance(row, dict):
+            continue
+        candidate_tokens = crit_tokens(row.get('criterion') or row.get('title') or '')
+        if not candidate_tokens:
+            continue
+        intersection = target_tokens & candidate_tokens
+        if not intersection:
+            continue
+        union = target_tokens | candidate_tokens
+        score = len(intersection) / len(union) if union else 0.0
+        single_exact = (len(target_tokens) == 1 and len(candidate_tokens) == 1
+                        and len(intersection) == 1)
+        if (len(intersection) >= 2 and score >= 0.6) or single_exact:
+            if score > best_score:
+                best_idx, best_score = idx, score
+    return best_idx

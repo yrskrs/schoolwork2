@@ -65,6 +65,12 @@ class StudentFeedbackTextTests(SimpleTestCase):
         self.assertIn('</html>', sections['recommendation'])
         self.assertIn('<p>', ' '.join(sections['improvement']))
 
+    def test_truncation_does_not_leave_unclosed_html_tag(self):
+        from .ai_student_feedback import _truncate_text
+        value = 'Опис ' * 40 + '<h1>Заголовок</h1>'
+        self.assertNotIn('<h1', _truncate_text(value, 120))
+        self.assertTrue(_truncate_text(value, 120).endswith('…'))
+
 
 class StudentFeedbackBoundaryTests(TestCase):
     setUp=fixtures.AssessmentV4Tests.setUp

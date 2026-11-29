@@ -180,6 +180,43 @@ class PublicAccessTests(TestCase):
         self.assertContains(response, self.pupil.last_name)
         self.assertNotContains(response, self.peer.last_name)
 
+    def test_class_link_hides_raw_url_on_submission_detail(self):
+        self.peer_sub.link = 'https://bit.ly/peer-secret-code'
+        self.peer_sub.save(update_fields=['link'])
+        self.enter(self.link('class', class_group=self.a))
+        response = self.get(reverse('submission_detail', args=[self.peer_sub.pk]))
+        body = response.content.decode()
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('bit.ly/peer-secret-code', body)
+        self.assertIn('Сервіс скорочених посилань', body)
+        self.assertIn('Адресу приховано', body)
+
+    def test_personal_link_shows_own_url_and_hides_classmate_url(self):
+        self.own_sub.link = 'https://scratch.mit.edu/projects/111/'
+        self.own_sub.save(update_fields=['link'])
+        self.peer_sub.link = 'https://bit.ly/peer-secret-code'
+        self.peer_sub.save(update_fields=['link'])
+        self.enter(self.link('student', student=self.pupil))
+        own = self.get(reverse('submission_detail', args=[self.own_sub.pk]))
+        self.assertContains(own, 'scratch.mit.edu/projects/111')
+        self.assertNotContains(own, 'Адресу приховано')
+        peer = self.get(reverse('submission_detail', args=[self.peer_sub.pk]))
+        self.assertEqual(peer.status_code, 404)
+
+    def test_teacher_still_sees_raw_url_on_submission_detail(self):
+        self.peer_sub.link = 'https://bit.ly/peer-secret-code'
+        self.peer_sub.save(update_fields=['link'])
+        self.client.force_login(self.user)
+        response = self.client.get(reverse('submission_detail', args=[self.peer_sub.pk]))
+        self.assertContains(response, 'bit.ly/peer-secret-code')
+
+    def test_student_link_summary_rejects_classmate_profile(self):
+        self.enter(self.link('student', student=self.pupil))
+        own = self.get(reverse('student_portal_summary') + f'?student_id={self.pupil.pk}')
+        self.assertEqual(own.status_code, 200)
+        peer = self.get(reverse('student_portal_summary') + f'?student_id={self.peer.pk}')
+        self.assertEqual(peer.status_code, 404)
+
     def test_personal_link_submission_ignores_tampered_identity_and_coauthors(self):
         self.enter(self.link('student', student=self.pupil))
         response = self.client.post(reverse('submit_assignment', args=[self.one.pk]), {

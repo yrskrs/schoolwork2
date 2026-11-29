@@ -155,6 +155,35 @@ def are_last_names_equivalent(ln1: str, ln2: str) -> bool:
     return False
 
 
+def normalized_student_name(last_name: str, first_name: str) -> Tuple[str, str]:
+    """Нормалізує ПІБ для строгого порівняння без нечітких збігів.
+
+    Використовується для підрахунків/агрегації, де «Бондар» і «Бондаренко»
+    не повинні потрапляти в один профіль. Не замінює ``is_same_student_identity``
+    для пошуку й підказок, де терпимість до відмінків/одруків бажана.
+    """
+    def norm(value: str) -> str:
+        text = str(value or '').casefold().replace('’', "'").replace('`', "'")
+        text = re.sub(r"[^\w\s'’-]+", ' ', text, flags=re.UNICODE)
+        return re.sub(r'\s+', ' ', text).strip()
+
+    return norm(last_name), norm(first_name)
+
+
+def same_student_exact(ln1: str, fn1: str, ln2: str, fn2: str) -> bool:
+    """Строгий збіг ПІБ (з підтримкою порядку «Ім'я Прізвище»).
+
+    На відміну від :func:`is_same_student_identity` не використовує
+    ``SequenceMatcher`` чи відсікання останньої літери, тому не зливає
+    схожі, але різні прізвища.
+    """
+    first = normalized_student_name(ln1, fn1)
+    second = normalized_student_name(ln2, fn2)
+    if not any(first) or not any(second):
+        return False
+    return first == second or (first[0], first[1]) == (second[1], second[0])
+
+
 def is_same_student_identity(ln1: str, fn1: str, ln2: str, fn2: str) -> bool:
     """
     Визначає чи дві пари (Прізвище, Ім'я) належать одному і тому ж учню.

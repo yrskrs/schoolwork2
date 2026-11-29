@@ -30,7 +30,7 @@ warnings: [str], limitations: [str]}. None означає «формат не п
 * нотатки доповідача та SmartArt презентації не вважаються порожнім слайдом;
 * ``only_static_output`` — лише якщо всі аргументи ``print`` є літералами;
 * окремі види для C++/JS/Java/Go тощо, Access (mdbtools), CSV/TSV;
-* ``text_document`` (.txt/.md/.rst/.log) — verified паспорт слів/абзаців; він
+* ``text_document`` (.txt/.md/.rst/.log/.html/.css/.xml/.json/.yaml) — verified паспорт слів/абзаців; він
   НЕ підтверджує формули/код/БД (guard дає implementation_unverified);
 * виявлення фраз, схожих на інструкції для ШІ (``instruction_like_segments``).
 
