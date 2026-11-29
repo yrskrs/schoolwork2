@@ -251,3 +251,19 @@ class CloudBackupRoutesTests(TestCase):
         self.assertNotEqual(saved['repository'], original['repository'])
         self.backup_post(action='backup')
         self.assertEqual(self.store.history(Adapter.owner(self.teacher))[0]['status'], 'queued')
+
+    def test_keep_count_setting_saves_and_rejects_values_below_five(self):
+        from cloud_backup.control import profile
+        page = self.client.get('/teacher/backups')
+        self.assertContains(page, 'id="backup-keep-count"')
+        self.assertContains(page, 'min="5"')
+        self.backup_post(action='save', provider='nextcloud', url='https://cloud.example',
+                         username='teacher', app_password='secret', keep_count='8')
+        key = profile(Adapter.owner(self.teacher), 'personal')
+        self.assertEqual(self.store.config(key)['keep_count'], 8)
+        self.assertEqual(self.client.get('/teacher/backups/status').json()['backup']['keep_count'], 8)
+        self.assertContains(self.client.get('/teacher/backups'), 'value="8"')
+        for invalid in ('4', '0', '-1', '', 'abc'):
+            resp = self.backup_post(action='save', provider='nextcloud', keep_count=invalid)
+            self.assertEqual(resp.status_code, 302)
+            self.assertEqual(self.store.config(key)['keep_count'], 8)

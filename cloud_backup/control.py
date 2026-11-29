@@ -5,6 +5,8 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from .archive import DEFAULT_KEEP_SNAPSHOTS, MAX_KEEP_SNAPSHOTS, MIN_KEEP_SNAPSHOTS
+
 SECRET_FIELDS = ('password', 'app_password', 'client_secret', 'refresh_token')
 GOOGLE_FIELDS = ('client_id', 'client_secret', 'refresh_token', 'public_url', 'oauth')
 
@@ -15,10 +17,21 @@ def profile(owner, scope):
     return str(owner)+'/'+scope
 
 
+def _normalize_keep_count(value, default=DEFAULT_KEEP_SNAPSHOTS):
+    """Clamp stored retention count to the supported [MIN, MAX] range."""
+    try:
+        count = int(value)
+    except (ValueError, TypeError):
+        count = default
+    return min(MAX_KEEP_SNAPSHOTS, max(MIN_KEEP_SNAPSHOTS, count))
+
+
 def configuration(state, owner, scope):
-    return {'provider':'nextcloud', 'repository':'', 'scope':scope, 'format':'incremental',
-            'materials':True, 'students':True, 'student_files':True, 'automatic':False,
-            'hour':2, 'frequency':'daily', **state.config(profile(owner, scope))}
+    config = {'provider':'nextcloud', 'repository':'', 'scope':scope, 'format':'incremental',
+              'materials':True, 'students':True, 'student_files':True, 'automatic':False,
+              'hour':2, 'frequency':'daily', 'keep_count':DEFAULT_KEEP_SNAPSHOTS, **state.config(profile(owner, scope))}
+    config['keep_count'] = _normalize_keep_count(config.get('keep_count', DEFAULT_KEEP_SNAPSHOTS))
+    return config
 
 
 def save_config(state, owner, scope, form):
@@ -62,6 +75,21 @@ def save_config(state, owner, scope, form):
         raise ValueError('Некоректна година') from None
     if not 0 <= config['hour'] <= 23:
         raise ValueError('Година має бути від 0 до 23')
+    if 'keep_count' in form and form.get('keep_count') is not None:
+        raw_keep = str(form.get('keep_count', '')).strip()
+        if not raw_keep:
+            raise ValueError(f'Укажіть кількість збережених копій (мінімум {MIN_KEEP_SNAPSHOTS})')
+        try:
+            keep_count = int(raw_keep)
+        except (ValueError, TypeError):
+            raise ValueError('Некоректна кількість збережених копій') from None
+        if keep_count < MIN_KEEP_SNAPSHOTS:
+            raise ValueError(f'Мінімальна кількість збережених копій — {MIN_KEEP_SNAPSHOTS}')
+        if keep_count > MAX_KEEP_SNAPSHOTS:
+            raise ValueError(f'Максимальна кількість збережених копій — {MAX_KEEP_SNAPSHOTS}')
+        config['keep_count'] = keep_count
+    else:
+        config['keep_count'] = _normalize_keep_count(old.get('keep_count', DEFAULT_KEEP_SNAPSHOTS))
     if any(len(str(v)) > 8000 for v in config.values()):
         raise ValueError('Завелике значення налаштування')
     if config.get('recovery_only'):

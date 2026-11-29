@@ -148,7 +148,7 @@ class State:
                 if not row:
                     return
                 db.execute("UPDATE jobs SET status='running',updated=? WHERE id=?", (time.time(), row['id']))
-            from .archive import Repository
+            from .archive import DEFAULT_KEEP_SNAPSHOTS, MIN_KEEP_SNAPSHOTS, Repository
             from .remote import transport
             try:
                 payload = self.unseal(row['payload'])
@@ -160,7 +160,13 @@ class State:
                     remote.prepare()
                     with adapter.snapshot(row['owner'], config) as entries:
                         result = repo.backup(entries, config['scope'], config['format'], lambda **kw: self.progress(row['id'], **kw))
-                    repo.prune(30)
+                    try:
+                        keep_count = max(MIN_KEEP_SNAPSHOTS, int(config.get('keep_count', DEFAULT_KEEP_SNAPSHOTS)))
+                    except (ValueError, TypeError):
+                        keep_count = DEFAULT_KEEP_SNAPSHOTS
+                    pruned = repo.prune(keep_count=keep_count)
+                    if pruned:
+                        result['pruned_count'] = len(pruned)
                     title = 'Резервну копію створено'
                     body = f"Об’єктів: {result['objects']}; даних: {result['original_bytes']} байт; передано: {result['uploaded_bytes']} байт; повторно використано: {result['reused_bytes']} байт."
                 elif row['kind'] == 'list':

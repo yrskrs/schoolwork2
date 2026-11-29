@@ -19,6 +19,9 @@ import pyzipper
 CHUNK = 4 * 1024 * 1024
 MAX_MANIFEST = 32 * 1024 * 1024
 MAX_TOTAL = 100 * 1024**3
+MIN_KEEP_SNAPSHOTS = 5
+DEFAULT_KEEP_SNAPSHOTS = 30
+MAX_KEEP_SNAPSHOTS = 365
 NAME = re.compile(r'^[a-zA-Z0-9_.-]+$')
 
 
@@ -261,14 +264,24 @@ class Repository:
             if match and int(match[1])<cutoff:
                 self.remote.delete('snapshots/'+name)
 
-    def prune(self, days=30):
-        # Retain at least the newest snapshot. Blocks are deliberately retained:
+    def prune(self, days=30, keep_count=None):
+        # Retain at least the newest snapshot (or at least MIN_KEEP_SNAPSHOTS
+        # when count-based retention is used). Blocks are deliberately retained:
         # automatic deletion would race another writer/recovery on a new server.
         snapshots = self.snapshots()
+        deleted = []
+        if keep_count is not None:
+            keep = max(MIN_KEEP_SNAPSHOTS, int(keep_count))
+            for name in snapshots[keep:]:
+                self.remote.delete('snapshots/' + name)
+                deleted.append(name)
+            return deleted
         cutoff = (time.time() - days * 86400)*1000
         for name in snapshots[1:]:
             if int(name.split('-')[0]) < cutoff:
                 self.remote.delete('snapshots/' + name)
+                deleted.append(name)
+        return deleted
 
 
 def file_digest(path):

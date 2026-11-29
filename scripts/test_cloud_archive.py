@@ -128,6 +128,20 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(self.repo.snapshots(), [latest['snapshot']])
         self.assertIn('index.json', dict(self.repo.read(latest['snapshot'])))
 
+    def test_pruning_by_keep_count_retains_at_least_five_successful_backups(self):
+        created = []
+        for idx in range(7):
+            with patch('cloud_backup.archive.time.time', return_value=1700000000 + idx * 10):
+                created.append(self.repo.backup(self.entries)['snapshot'])
+        self.repo.prune(keep_count=6)
+        self.assertEqual(self.repo.snapshots(), list(reversed(created[1:])))
+        # Even if a smaller limit is passed directly, at least 5 newest stay intact.
+        self.repo.prune(keep_count=2)
+        self.assertEqual(self.repo.snapshots(), list(reversed(created[2:])))
+        self.assertEqual(len(self.repo.snapshots()), 5)
+        for snap in self.repo.snapshots():
+            self.assertIn('index.json', dict(self.repo.read(snap)))
+
 
 class StateTests(unittest.TestCase):
     def setUp(self):
@@ -154,6 +168,20 @@ class StateTests(unittest.TestCase):
         save_config(self.state,1,'server', {'password':'two'})
         self.assertEqual(configuration(self.state,1,'personal')['password'],'one')
         self.assertEqual(configuration(self.state,1,'server')['password'],'two')
+
+    def test_keep_count_validation_and_minimum_five_floor(self):
+        default_cfg = configuration(self.state, 1, 'personal')
+        self.assertEqual(default_cfg['keep_count'], 30)
+        saved = save_config(self.state, 1, 'personal', {'provider': 'nextcloud', 'keep_count': '7'})
+        self.assertEqual(saved['keep_count'], 7)
+        self.assertEqual(page_data(self.state, 1, 'personal')['backup']['keep_count'], 7)
+        for bad in ('4', '0', '-3', '', 'abc', '5.5', '366'):
+            with self.assertRaises(ValueError):
+                save_config(self.state, 1, 'personal', {'provider': 'nextcloud', 'keep_count': bad})
+        self.assertEqual(configuration(self.state, 1, 'personal')['keep_count'], 7)
+        # Stored values below 5 are safely clamped up to 5 when read.
+        self.state.save(profile(1, 'personal'), {**saved, 'keep_count': 2})
+        self.assertEqual(configuration(self.state, 1, 'personal')['keep_count'], 5)
 
     def test_unsupported_provider_cannot_be_saved_or_constructed(self):
         from cloud_backup.remote import transport
@@ -273,5 +301,23 @@ class QueueExecutionTests(unittest.TestCase):
         with patch.object(self.remote,'put',side_effect=RuntimeError('token=private-password')):
             self.state.tick(self.adapter)
         self.assertNotIn('private-password',self.state.history(1)[0]['error'])
+
+    def test_queue_backup_prunes_to_keep_count_and_failed_run_never_prunes(self):
+        from cloud_backup.archive import Repository
+        cfg = {**self.config, 'format': 'zip', 'keep_count': 5}
+        for idx in range(7):
+            with patch('cloud_backup.archive.time.time', return_value=1700000000 + idx * 10):
+                self.state.enqueue(1, 'backup', {'config': cfg})
+                self.state.tick(self.adapter)
+                self.assertEqual(self.state.history(1)[0]['status'], 'completed')
+        repo = Repository(self.remote, 'test', 'f'*32, 'p')
+        kept_after_success = repo.snapshots()
+        self.assertEqual(len(kept_after_success), 5)
+        # A failed backup run must never delete any of the 5 retained successful backups.
+        self.state.enqueue(1, 'backup', {'config': cfg})
+        with patch.object(self.remote, 'put', side_effect=OSError('disk full')):
+            self.state.tick(self.adapter)
+        self.assertEqual(self.state.history(1)[0]['status'], 'failed')
+        self.assertEqual(repo.snapshots(), kept_after_success)
 
 if __name__ == '__main__': unittest.main()
