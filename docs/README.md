@@ -73,6 +73,7 @@
 - [TIMEZONE_VALIDATION_2026-10-25](audits/TIMEZONE_VALIDATION_2026-10-25.md)
 
 ## Історичні плани
+- [Беклог залишкових рекомендацій після 4.22.0 (29.11.2026)](plans/BACKLOG_2026-11-29_4_22_0.md)
 - [План HTTPS-посилення cookie/HSTS — відкладено](plans/SECURITY_HARDENING_HTTPS_2026-11-08.md)
 
 
