@@ -47,6 +47,17 @@ def backups(request):
                 from .models import SystemNotification
                 SystemNotification.objects.filter(teacher=request.user.teacher_profile,action_url='/teacher/backups/').update(is_read=True)
                 messages.success(request,'Сповіщення позначено прочитаними')
+            elif operation == 'clear_notices':
+                store.clear_notices(owner)
+                from .models import SystemNotification
+                SystemNotification.objects.filter(teacher=request.user.teacher_profile,action_url='/teacher/backups/').update(is_read=True)
+                messages.success(request,'Сповіщення резервування очищено')
+            elif operation == 'clear_history':
+                removed = store.clear_history(owner, scope)
+                if removed:
+                    messages.success(request, f'Історію завершених операцій очищено ({removed})')
+                else:
+                    messages.info(request, 'Немає завершених операцій для очищення')
             else:
                 enqueue(store,owner,scope,operation,request.POST)
                 messages.success(request,'Операцію додано до черги. Підсумок з’явиться у центрі сповіщень.')

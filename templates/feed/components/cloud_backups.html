@@ -1,10 +1,52 @@
 <style>
 .backup-page{max-width:1060px;margin:0 auto;padding:20px;color:var(--ink)}
-.backup-page h1{font-size:1.8rem}.backup-page h2{font-size:1.25rem;margin:0 0 14px}
-.backup-page section{border:1px solid var(--border);border-radius:14px;padding:22px;margin:20px 0;background:var(--surface)}
-.backup-page label{display:block;margin:14px 0 6px;text-transform:none;letter-spacing:normal}.backup-page input:not([type=checkbox]),.backup-page select{display:block;width:100%;box-sizing:border-box;padding:10px;border-radius:7px;border:1px solid var(--border-strong);background:var(--surface);color:var(--ink);font:inherit}
-.backup-page input[type=checkbox]{margin-right:8px}.backup-page .backup-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 22px}.backup-page button,.backup-page .backup-link{display:inline-block;padding:10px 16px;margin:10px 8px 0 0;border-radius:8px;border:1px solid var(--fill-accent);background:var(--fill-accent);color:var(--on-fill);font:inherit;cursor:pointer;text-decoration:none}
-.backup-page .backup-note{opacity:.85;font-size:.94rem;line-height:1.6}.backup-page .backup-alert{padding:14px;border:1px solid color-mix(in srgb, var(--warn) 40%, transparent);background:var(--tint-warning);color:var(--ink);border-radius:8px;margin:12px 0}.backup-page code{overflow-wrap:anywhere}.backup-page details{margin:16px 0}.backup-page summary{cursor:pointer;font-weight:600}.backup-page li{margin:12px 0;overflow-wrap:anywhere}.backup-page nav a{margin-right:20px}.backup-page .backup-badge{font-weight:600}
+.backup-page h1{font-size:1.8rem}
+.backup-page section{border:1px solid var(--border);border-radius:14px;padding:0;margin:14px 0;background:var(--surface);overflow:hidden}
+.backup-page .backup-collapsible{width:100%}
+.backup-page .backup-summary{list-style:none;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:16px 20px;cursor:pointer;font-weight:700;font-size:1.08rem;color:var(--ink);user-select:none}
+.backup-page .backup-summary::-webkit-details-marker{display:none}
+.backup-page .backup-summary-title{display:inline-flex;align-items:center;gap:10px}
+.backup-page .backup-summary-title::before{content:'▸';display:inline-block;font-size:.95em;color:var(--fill-accent);transition:transform .15s ease}
+.backup-page .backup-collapsible[open]>.backup-summary{border-bottom:1px solid var(--border)}
+.backup-page .backup-collapsible[open]>.backup-summary .backup-summary-title::before{transform:rotate(90deg)}
+.backup-page .backup-summary-badges{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
+.backup-page .backup-panel-body{padding:18px 20px 22px}
+.backup-page .backup-badge-pill{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:999px;font-size:.82rem;font-weight:700;border:1px solid var(--border);background:var(--surface-subtle,var(--surface));color:var(--ink)}
+.backup-page .backup-badge-pill.is-success{background:var(--tint-success);color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,transparent)}
+.backup-page .backup-badge-pill.is-error{background:var(--tint-danger);color:var(--danger);border-color:color-mix(in srgb,var(--danger) 35%,transparent)}
+.backup-page .backup-badge-pill.is-warn{background:var(--tint-warning);color:var(--warn);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
+.backup-page .backup-badge-pill.is-info{background:var(--tint-info);color:var(--info);border-color:color-mix(in srgb,var(--info) 35%,transparent)}
+.backup-page .backup-badge-pill.is-muted{opacity:.78;font-weight:600}
+.backup-page label{display:block;margin:14px 0 6px;text-transform:none;letter-spacing:normal}
+.backup-page input:not([type=checkbox]),.backup-page select{display:block;width:100%;box-sizing:border-box;padding:10px;border-radius:7px;border:1px solid var(--border-strong);background:var(--surface);color:var(--ink);font:inherit}
+.backup-page input[type=checkbox]{margin-right:8px}
+.backup-page .backup-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 22px}
+.backup-page button,.backup-page .backup-link{display:inline-block;padding:10px 16px;margin:10px 8px 0 0;border-radius:8px;border:1px solid var(--fill-accent);background:var(--fill-accent);color:var(--on-fill);font:inherit;cursor:pointer;text-decoration:none}
+.backup-page .backup-btn-secondary{background:var(--surface);color:var(--ink);border-color:var(--border-strong)}
+.backup-page .backup-btn-danger{background:var(--tint-danger);color:var(--danger);border-color:color-mix(in srgb,var(--danger) 40%,transparent);font-weight:600}
+.backup-page .backup-save-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:6px 0 18px}
+.backup-page .backup-save-bar button{margin:0}
+.backup-page .backup-actions-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.backup-page .backup-actions-row form{margin:0}
+.backup-page .backup-actions-row button{margin:0}
+.backup-page .backup-note{opacity:.85;font-size:.94rem;line-height:1.6}
+.backup-page .backup-alert{padding:14px;border:1px solid color-mix(in srgb,var(--warn) 40%,transparent);background:var(--tint-warning);color:var(--ink);border-radius:8px;margin:12px 0}
+.backup-page code{overflow-wrap:anywhere}
+.backup-page details.backup-help,.backup-page details.backup-read-notices{margin:16px 0 0}
+.backup-page details.backup-help summary,.backup-page details.backup-read-notices summary{cursor:pointer;font-weight:600}
+.backup-page .backup-items{list-style:none;padding:0;margin:12px 0 0;display:flex;flex-direction:column;gap:10px}
+.backup-page .backup-item{margin:0;padding:12px 14px;border:1px solid var(--border);border-left:4px solid var(--border-strong);border-radius:10px;background:var(--surface);overflow-wrap:anywhere}
+.backup-page .backup-item.is-completed,.backup-page .backup-item.is-success{border-left-color:var(--ok);background:var(--tint-success)}
+.backup-page .backup-item.is-failed,.backup-page .backup-item.is-error{border-left-color:var(--danger);background:var(--tint-danger)}
+.backup-page .backup-item.is-running{border-left-color:var(--warn);background:var(--tint-warning)}
+.backup-page .backup-item.is-queued,.backup-page .backup-item.is-info{border-left-color:var(--info);background:var(--tint-info)}
+.backup-page .backup-item.is-read{border-left-color:var(--border-strong);background:var(--surface);opacity:.82}
+.backup-page .backup-item-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.backup-page .backup-item-error{color:var(--danger);font-weight:600;margin:6px 0}
+.backup-page .backup-item-meta{font-size:.92rem;line-height:1.5;margin:4px 0 0}
+.backup-page .backup-empty{padding:12px 14px;border:1px dashed var(--border);border-radius:10px;opacity:.78;list-style:none}
+.backup-page nav a{margin-right:20px}
+.backup-page .backup-badge{font-weight:600}
 </style>
 <div class="backup-page">
 <h1>Хмарні резервні копії</h1>
@@ -13,9 +55,20 @@
 <p class="backup-badge">{% if backup.scope == 'server' %}Повна копія сайту: усі вчителі та вибрані роботи{% else %}Особиста копія: ваші матеріали та вибрані роботи ваших учнів{% endif %}</p>
 {% if backup_error %}<div class="backup-alert" role="alert">{{ backup_error }}</div>{% endif %}
 {% if backup_message %}<div class="backup-alert" role="status">{{ backup_message }}</div>{% endif %}
+
 <form method="post" action="{{ backup_base }}?scope={{ backup.scope }}" autocomplete="off">
 <input type="hidden" name="csrfmiddlewaretoken" value="{{ backup_csrf }}">
-<section><h2>1. Що та як зберігати</h2>
+
+<section>
+<details class="backup-collapsible">
+<summary class="backup-summary">
+  <span class="backup-summary-title">1. Що та як зберігати</span>
+  <span class="backup-summary-badges">
+    <span class="backup-badge-pill">{% if backup.format == 'zip' %}Повний ZIP{% else %}Інкрементальне{% endif %}</span>
+    {% if backup.has_password %}<span class="backup-badge-pill is-success">🔐 Шифрування</span>{% endif %}
+  </span>
+</summary>
+<div class="backup-panel-body">
 <p>Основні дані завжди включаються: тести або завдання, налаштування робіт, класи та списки учнів.</p>
 <label><input type="checkbox" name="materials" {% if backup.materials %}checked{% endif %}>Файли й матеріали вчителя</label>
 <label><input type="checkbox" name="students" {% if backup.students %}checked{% endif %}>Роботи, відповіді, оцінки та історія учнів</label>
@@ -27,8 +80,26 @@
 <input id="backup-password" type="password" name="password" autocomplete="new-password" placeholder="Залиште порожнім, щоб не змінювати пароль">
 <label><input type="checkbox" name="clear_password">Прибрати пароль і почати нове сховище</label>
 <p class="backup-note">Із паролем використовується AES-256 ZIP; для відкриття потрібна сумісна програма, наприклад 7-Zip. Без пароля копія не зашифрована. Пароль зберігається на сервері в зашифрованому вигляді для розкладу. Збережіть його окремо: після втрати сервера забутий пароль відновити неможливо. Зміна пароля починає нове сховище; старим копіям потрібен старий пароль.</p>
+</div>
+</details>
 </section>
-<section><h2>2. Хмарне сховище</h2>
+
+<section>
+<details class="backup-collapsible">
+<summary class="backup-summary">
+  <span class="backup-summary-title">2. Хмарне сховище</span>
+  <span class="backup-summary-badges">
+    {% if backup.needs_connection %}
+    <span class="backup-badge-pill is-warn">⚠️ Потрібне підключення</span>
+    {% elif backup.url %}
+    <span class="backup-badge-pill is-success">✓ Nextcloud</span>
+    {% else %}
+    <span class="backup-badge-pill is-warn">Не налаштовано</span>
+    {% endif %}
+    {% if backup.recovery_only %}<span class="backup-badge-pill is-info">Лише відновлення</span>{% endif %}
+  </span>
+</summary>
+<div class="backup-panel-body">
 <input type="hidden" name="provider" value="nextcloud">
 {% if backup.needs_connection %}<p class="backup-alert">Підключіть Nextcloud і збережіть налаштування перед запуском резервування.</p>{% endif %}
 <div class="backup-grid"><div><h3>Nextcloud</h3><label><input type="checkbox" name="reuse_nextcloud">Використати підключення Nextcloud із профілю (порожні поля нижче)</label><label for="backup-url">Базова адреса Nextcloud</label><input id="backup-url" type="url" name="url" value="{{ backup.url }}" placeholder="https://cloud.school.example">
@@ -39,35 +110,267 @@
 <label><input type="checkbox" name="recovery_only" {% if backup.recovery_only %}checked{% endif %}>Підключаю наявне сховище лише для відновлення (розклад вимкнеться)</label>
 <label><input type="checkbox" name="new_repository">Створити нове незалежне сховище</label>
 <p class="backup-note">Запишіть цей ідентифікатор поза сервером. На новому встановленні підключіть той самий хмарний акаунт, укажіть цей ідентифікатор, пароль і відповідний обсяг копії та позначте «лише для відновлення». Сайти використовують різні папки. Одне сховище має обслуговувати лише один сервер; після відновлення створіть нове для подальших запусків.</p>
-<details><summary>Як підключити Nextcloud</summary>
+<details class="backup-help"><summary>Як підключити Nextcloud</summary>
 <p><strong>Nextcloud:</strong> у своєму акаунті відкрийте «Налаштування → Безпека → Паролі додатків», створіть окремий пароль для цього сайту. Введіть базову адресу без <code>/remote.php/…</code>, логін і пароль додатка. Сервер сайту має мати доступ до Nextcloud; для HTTPS потрібен дійсний сертифікат.</p>
-</details></section>
-<section><h2>3. Автоматичні копії та зберігання</h2>
+</details>
+</div>
+</details>
+</section>
+
+<section>
+<details class="backup-collapsible">
+<summary class="backup-summary">
+  <span class="backup-summary-title">3. Автоматичні копії та зберігання</span>
+  <span class="backup-summary-badges">
+    {% if backup.automatic %}<span class="backup-badge-pill is-success">Авто: увімкнено</span>{% else %}<span class="backup-badge-pill is-muted">Лише вручну</span>{% endif %}
+    <span class="backup-badge-pill">Зберігати: {{ backup.keep_count }}</span>
+  </span>
+</summary>
+<div class="backup-panel-body">
 <label><input type="checkbox" name="automatic" {% if backup.automatic %}checked{% endif %}>Увімкнути автоматичне резервування</label>
-<div class="backup-grid"><div><label for="backup-frequency">Періодичність</label><select id="backup-frequency" name="frequency"><option value="daily" {% if backup.frequency == 'daily' %}selected{% endif %}>Щодня</option><option value="weekly" {% if backup.frequency == 'weekly' %}selected{% endif %}>Щопонеділка</option></select></div><div><label for="backup-hour">Година за Києвом · 0–23</label><input id="backup-hour" name="hour" type="number" min="0" max="23" value="{{ backup.hour }}"></div><div><label for="backup-keep-count">Збережених копій на диску · мін. 5</label><input id="backup-keep-count" name="keep_count" type="number" min="5" max="365" step="1" value="{{ backup.keep_count }}" required></div></div>
+<div class="backup-grid"><div><label for="backup-frequency">Періодичність</label><select id="backup-frequency" name="frequency"><option value="daily" {% if backup.frequency == 'daily' %}selected{% endif %}>Щодня</option><option value="weekly" {% if backup.frequency == 'weekly' %}selected{% endif %}>Щопонеділка</option></select></div><div><label for="backup-hour">Година за Києвом · 0–23</label><input id="backup-hour" name="hour" type="number" min="0" max="23" value="{{ backup.hour }}"></div><div><label for="backup-keep-count">Збережених копій на диску · мін. 5</label><input id="backup-keep-count" name="keep_count" type="number" min="5" max="365" step="1" value="{{ backup.keep_count }}"></div></div>
 <p class="backup-note">Розклад працює, поки сервер і фоновий процес увімкнені. Після простою виконається один пропущений запуск. На диску сховища зберігається вказана кількість останніх успішних копій (мінімум 5 — для ручних і автоматичних запусків); старіші знімки видаляються після успішного створення нової копії. Блоки інкрементальних копій зберігаються для цілісності сховища; зайняте місце може перевищувати розмір останньої копії.</p>
-<button name="action" value="save">Зберегти налаштування</button></section>
+</div>
+</details>
+</section>
+
+<div class="backup-save-bar">
+<button name="action" value="save">Зберегти налаштування</button>
+</div>
 </form>
+
 <form method="post" action="{{ backup_base }}?scope={{ backup.scope }}"><input type="hidden" name="csrfmiddlewaretoken" value="{{ backup_csrf }}">
-<section><h2>4. Запуск і відновлення</h2><p>Операції використовують збережені налаштування.</p>
+<section>
+<details class="backup-collapsible">
+<summary class="backup-summary">
+  <span class="backup-summary-title">4. Запуск і відновлення</span>
+  <span class="backup-summary-badges">
+    {% if snapshot_choices %}
+    <span class="backup-badge-pill is-info">Знайдено копій: {{ snapshot_choices|length }}</span>
+    {% else %}
+    <span class="backup-badge-pill is-muted">Список копій не завантажено</span>
+    {% endif %}
+  </span>
+</summary>
+<div class="backup-panel-body">
+<p>Операції використовують збережені налаштування.</p>
 <button name="action" value="backup">Створити копію зараз</button><button name="action" value="list">Знайти копії у хмарі</button><a class="backup-link" href="{{ backup_base }}?scope={{ backup.scope }}">Оновити список і стан</a>
 <label for="backup-snapshot">Копія для перевірки / відновлення</label><select id="backup-snapshot" name="snapshot"><option value="">Спочатку натисніть «Знайти копії у хмарі», потім оновіть список</option>{% for snapshot in snapshot_choices %}<option value="{{ snapshot.value }}">{{ snapshot.label }}</option>{% endfor %}</select>
 <button name="action" value="verify">Перевірити копію без відновлення</button><button name="action" value="download">Підготувати повний ZIP</button>
 <p class="backup-note">Відновлюйте на новому встановленні сумісної версії, без тестів, завдань та інших учителів. Особиста копія приєднується до поточного вчителя; повна копія відновлює облікові записи та може вимагати повторного входу. Зовнішні інтеграції й доступи налаштовуються повторно. Якщо файли не включались до копії, їх неможливо відновити.</p>
 <label for="backup-confirm">Для відновлення введіть ВІДНОВИТИ</label><input id="backup-confirm" name="confirmation" autocomplete="off"><button name="action" value="restore">Відновити на цьому встановленні</button>
-</section></form>
-<section><h2>Статистика й журнал операцій</h2><p class="backup-note">Обсяг даних — до стиснення; передано — стиснені архіви; повторно використано — дані, які не завантажувались знову. Перевірка наявних блоків може завантажувати їх із хмари. Підготовлений ZIP доступний для завантаження протягом 24 годин.</p>
-<ul id="backup-jobs">{% for job in jobs %}<li><strong>{{ job.kind_label }} · {{ job.status_label }} · {{ job.created_label }}</strong>{% if job.error %}<p>{{ job.error }}</p>{% endif %}<div>{{ job.summary }}</div>{% if job.result.download %}<a href="{{ backup_base }}/download/{{ job.id }}">Завантажити ZIP</a>{% endif %}</li>{% endfor %}</ul>
-</section>
-<section><h2>Сповіщення резервування</h2><form method="post" action="{{ backup_base }}?scope={{ backup.scope }}"><input type="hidden" name="csrfmiddlewaretoken" value="{{ backup_csrf }}"><button name="action" value="read">Позначити прочитаними</button></form><ul id="backup-notices">{% for notice in backup_notices %}<li><strong>{{ notice.title }}</strong><p>{{ notice.body }}</p></li>{% endfor %}</ul></section>
 </div>
+</details>
+</section>
+</form>
+
+<section>
+<details class="backup-collapsible">
+<summary class="backup-summary">
+  <span class="backup-summary-title">Статистика й журнал операцій</span>
+  <span class="backup-summary-badges" id="backup-jobs-summary-badges">
+    {% if jobs_stats.failed %}<span class="backup-badge-pill is-error">✕ Помилок: {{ jobs_stats.failed }}</span>{% endif %}
+    {% if jobs_stats.active %}<span class="backup-badge-pill is-warn">⏳ У процесі: {{ jobs_stats.active }}</span>{% endif %}
+    {% if jobs_stats.completed %}<span class="backup-badge-pill is-success">✓ Успішно: {{ jobs_stats.completed }}</span>{% endif %}
+    {% if not jobs_stats.total %}<span class="backup-badge-pill is-muted">Історія порожня</span>{% endif %}
+  </span>
+</summary>
+<div class="backup-panel-body">
+<p class="backup-note">Обсяг даних — до стиснення; передано — стиснені архіви; повторно використано — дані, які не завантажувались знову. Перевірка наявних блоків може завантажувати їх із хмари. Підготовлений ZIP доступний для завантаження протягом 24 годин.</p>
+<div class="backup-actions-row">
+  <form id="backup-clear-history-form" method="post" action="{{ backup_base }}?scope={{ backup.scope }}" onsubmit="return confirm('Очистити історію завершених операцій резервування?');" {% if not jobs_stats.completed and not jobs_stats.failed %}hidden{% endif %}>
+    <input type="hidden" name="csrfmiddlewaretoken" value="{{ backup_csrf }}">
+    <button name="action" value="clear_history" class="backup-btn-danger">🗑️ Очистити історію</button>
+  </form>
+</div>
+<ul id="backup-jobs" class="backup-items">
+{% for job in jobs %}
+<li class="backup-item is-{{ job.status }}">
+  <div class="backup-item-head">
+    <strong>{{ job.kind_label }} · {{ job.created_label }}</strong>
+    <span class="backup-badge-pill {% if job.status == 'completed' %}is-success{% elif job.status == 'failed' %}is-error{% elif job.status == 'running' %}is-warn{% else %}is-info{% endif %}">
+      {% if job.status == 'completed' %}✓{% elif job.status == 'failed' %}✕{% elif job.status == 'running' %}⏳{% else %}🕒{% endif %} {{ job.status_label }}
+    </span>
+  </div>
+  {% if job.error %}<p class="backup-item-error">{{ job.error }}</p>{% endif %}
+  <div class="backup-item-meta">{{ job.summary }}</div>
+  {% if job.result.download %}<a href="{{ backup_base }}/download/{{ job.id }}">Завантажити ZIP</a>{% endif %}
+</li>
+{% empty %}
+<li class="backup-empty">Історія операцій порожня.</li>
+{% endfor %}
+</ul>
+</div>
+</details>
+</section>
+
+<section>
+<details class="backup-collapsible">
+<summary class="backup-summary">
+  <span class="backup-summary-title">Сповіщення резервування</span>
+  <span class="backup-summary-badges" id="backup-notices-summary-badges">
+    {% if notices_stats.unread %}<span class="backup-badge-pill {% if notices_stats.unread_errors %}is-error{% else %}is-info{% endif %}">🔔 Нових: {{ notices_stats.unread }}</span>{% endif %}
+    {% if notices_stats.read %}<span class="backup-badge-pill is-muted">Прочитано: {{ notices_stats.read }}</span>{% endif %}
+    {% if not notices_stats.total %}<span class="backup-badge-pill is-muted">Немає сповіщень</span>{% endif %}
+  </span>
+</summary>
+<div class="backup-panel-body">
+<div class="backup-actions-row" id="backup-notices-actions">
+  <form id="backup-mark-read-form" method="post" action="{{ backup_base }}?scope={{ backup.scope }}" {% if not notices_stats.unread %}hidden{% endif %}>
+    <input type="hidden" name="csrfmiddlewaretoken" value="{{ backup_csrf }}">
+    <button name="action" value="read">✓ Позначити прочитаними</button>
+  </form>
+  <form id="backup-clear-notices-form" method="post" action="{{ backup_base }}?scope={{ backup.scope }}" onsubmit="return confirm('Очистити всі сповіщення резервування?');" {% if not notices_stats.total %}hidden{% endif %}>
+    <input type="hidden" name="csrfmiddlewaretoken" value="{{ backup_csrf }}">
+    <button name="action" value="clear_notices" class="backup-btn-danger">🗑️ Очистити сповіщення</button>
+  </form>
+</div>
+<ul id="backup-notices" class="backup-items">
+{% for notice in unread_notices %}
+<li class="backup-item is-{{ notice.tone }}">
+  <div class="backup-item-head">
+    <strong>{{ notice.title }}{% if notice.created_label %} · {{ notice.created_label }}{% endif %}</strong>
+    <span class="backup-badge-pill {% if notice.tone == 'error' %}is-error{% elif notice.tone == 'success' %}is-success{% else %}is-info{% endif %}">Нове</span>
+  </div>
+  <p class="backup-item-meta">{{ notice.body }}</p>
+</li>
+{% empty %}
+<li class="backup-empty">Нових сповіщень немає.</li>
+{% endfor %}
+</ul>
+<details id="backup-read-notices-wrap" class="backup-read-notices" {% if not read_notices %}hidden{% endif %}>
+  <summary id="backup-read-notices-summary">Переглянути прочитані ({{ read_notices|length }})</summary>
+  <ul id="backup-read-notices" class="backup-items">
+  {% for notice in read_notices %}
+  <li class="backup-item is-read">
+    <div class="backup-item-head">
+      <strong>{{ notice.title }}{% if notice.created_label %} · {{ notice.created_label }}{% endif %}</strong>
+      <span class="backup-badge-pill is-muted">Прочитано</span>
+    </div>
+    <p class="backup-item-meta">{{ notice.body }}</p>
+  </li>
+  {% endfor %}
+  </ul>
+</details>
+</div>
+</details>
+</section>
+</div>
+
 <script>
 (()=>{const base='{{ backup_base }}',scope='{{ backup.scope }}';
 const labels={backup:'Резервування',list:'Пошук копій',verify:'Перевірка',restore:'Відновлення',download:'Підготовка ZIP',queued:'У черзі',running:'Виконується',completed:'Завершено',failed:'Помилка'};
+const statusIcons={completed:'✓',failed:'✕',running:'⏳',queued:'🕒'};
+const statusBadgeClass={completed:'is-success',failed:'is-error',running:'is-warn',queued:'is-info'};
 const bytes=n=>new Intl.NumberFormat('uk-UA',{maximumFractionDigits:2}).format((n||0)/1048576)+' МіБ';
+const pill=(text,cls)=>{const s=document.createElement('span');s.className='backup-badge-pill'+(cls?' '+cls:'');s.textContent=text;return s};
+const noticeTone=n=>n.tone||((String(n.title||'').toLowerCase().match(/помил|перерван|вимкнен|не вда/))?'error':((String(n.title||'').toLowerCase().match(/створено|завершено|перевірено|знайдено|підготовлено/))?'success':'info'));
+const fmtTime=ts=>ts?new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(ts*1000)).replace(',',''):'';
+
+function renderJobs(jobs,stats){
+  const badges=document.getElementById('backup-jobs-summary-badges');
+  if(badges){
+    badges.replaceChildren();
+    const st=stats||{total:jobs.length,completed:jobs.filter(j=>j.status==='completed').length,failed:jobs.filter(j=>j.status==='failed').length,active:jobs.filter(j=>j.status==='queued'||j.status==='running').length};
+    if(st.failed)badges.append(pill('✕ Помилок: '+st.failed,'is-error'));
+    if(st.active)badges.append(pill('⏳ У процесі: '+st.active,'is-warn'));
+    if(st.completed)badges.append(pill('✓ Успішно: '+st.completed,'is-success'));
+    if(!st.total)badges.append(pill('Історія порожня','is-muted'));
+    const clearForm=document.getElementById('backup-clear-history-form');
+    if(clearForm)clearForm.hidden=!(st.completed||st.failed);
+  }
+  const list=document.getElementById('backup-jobs');
+  if(!list)return;
+  list.replaceChildren();
+  if(!jobs.length){
+    const empty=document.createElement('li');empty.className='backup-empty';empty.textContent='Історія операцій порожня.';list.append(empty);return;
+  }
+  for(const job of jobs){
+    const li=document.createElement('li');
+    li.className='backup-item is-'+(job.status||'queued');
+    const head=document.createElement('div');head.className='backup-item-head';
+    const title=document.createElement('strong');
+    const s=job.result||{};
+    title.textContent=(labels[job.kind]||job.kind)+(s.percent!=null?' · '+s.percent+'%':'')+(job.created_label?' · '+job.created_label:'');
+    const statusText=(statusIcons[job.status]||'')+' '+(labels[job.status]||job.status);
+    head.append(title,pill(statusText.trim(),statusBadgeClass[job.status]||'is-info'));
+    li.append(head);
+    if(job.error){
+      const err=document.createElement('p');err.className='backup-item-error';err.textContent=job.error;li.append(err);
+    }
+    const meta=document.createElement('div');meta.className='backup-item-meta';
+    meta.textContent='Записів даних: '+(s.records??'—')+'; об’єктів: '+(s.objects??s.records??'—')+'; файлів: '+(s.files??s.files_count??'—')+'; даних: '+bytes(s.original_bytes)+'; передано: '+bytes(s.uploaded_bytes)+'; використано наявних: '+bytes(s.reused_bytes);
+    li.append(meta);
+    if(s.download){
+      const a=document.createElement('a');a.href=base+'/download/'+job.id;a.textContent='Завантажити ZIP';li.append(a);
+    }
+    if(s.options){
+      const opt=document.createElement('p');opt.className='backup-item-meta';
+      opt.textContent='У копії: матеріали '+(s.options.materials?'так':'ні')+', роботи учнів '+(s.options.students?'так':'ні')+', файли учнів '+(s.options.student_files?'так':'ні');
+      li.append(opt);
+    }
+    list.append(li);
+  }
+}
+
+function renderNotices(allNotices,stats){
+  const unread=allNotices.filter(n=>!n.seen);
+  const read=allNotices.filter(n=>n.seen);
+  const st=stats||{total:allNotices.length,unread:unread.length,read:read.length,unread_errors:unread.filter(n=>noticeTone(n)==='error').length};
+  const badges=document.getElementById('backup-notices-summary-badges');
+  if(badges){
+    badges.replaceChildren();
+    if(st.unread)badges.append(pill('🔔 Нових: '+st.unread,st.unread_errors?'is-error':'is-info'));
+    if(st.read)badges.append(pill('Прочитано: '+st.read,'is-muted'));
+    if(!st.total)badges.append(pill('Немає сповіщень','is-muted'));
+  }
+  const readForm=document.getElementById('backup-mark-read-form');
+  if(readForm)readForm.hidden=!st.unread;
+  const clearForm=document.getElementById('backup-clear-notices-form');
+  if(clearForm)clearForm.hidden=!st.total;
+
+  const list=document.getElementById('backup-notices');
+  if(list){
+    list.replaceChildren();
+    if(!unread.length){
+      const empty=document.createElement('li');empty.className='backup-empty';empty.textContent='Нових сповіщень немає.';list.append(empty);
+    }else{
+      for(const n of unread){
+        const tone=noticeTone(n);
+        const li=document.createElement('li');li.className='backup-item is-'+tone;
+        const head=document.createElement('div');head.className='backup-item-head';
+        const b=document.createElement('strong');
+        const ts=n.created_label||fmtTime(n.created);
+        b.textContent=n.title+(ts?' · '+ts:'');
+        head.append(b,pill('Нове',tone==='error'?'is-error':(tone==='success'?'is-success':'is-info')));
+        const p=document.createElement('p');p.className='backup-item-meta';p.textContent=n.body;
+        li.append(head,p);list.append(li);
+      }
+    }
+  }
+  const wrap=document.getElementById('backup-read-notices-wrap');
+  const readSummary=document.getElementById('backup-read-notices-summary');
+  const readList=document.getElementById('backup-read-notices');
+  if(wrap&&readSummary&&readList){
+    wrap.hidden=!read.length;
+    readSummary.textContent='Переглянути прочитані ('+read.length+')';
+    readList.replaceChildren();
+    for(const n of read){
+      const li=document.createElement('li');li.className='backup-item is-read';
+      const head=document.createElement('div');head.className='backup-item-head';
+      const b=document.createElement('strong');
+      const ts=n.created_label||fmtTime(n.created);
+      b.textContent=n.title+(ts?' · '+ts:'');
+      head.append(b,pill('Прочитано','is-muted'));
+      const p=document.createElement('p');p.className='backup-item-meta';p.textContent=n.body;
+      li.append(head,p);readList.append(li);
+    }
+  }
+}
+
 async function update(){try{const r=await fetch(base+'/status?scope='+scope,{cache:'no-store'});if(!r.ok)return;const data=await r.json();
-const list=document.getElementById('backup-jobs');list.replaceChildren();for(const job of data.jobs){const li=document.createElement('li'),title=document.createElement('strong');title.textContent=(labels[job.kind]||job.kind)+' · '+(labels[job.status]||job.status)+(job.result.percent!=null?' · '+job.result.percent+'%':'')+(job.created_label?' · '+job.created_label:'');li.append(title);const p=document.createElement('p'),s=job.result||{};p.textContent=job.error||('Записів даних: '+(s.records??'—')+'; об’єктів: '+(s.objects??'—')+'; файлів: '+(s.files??s.files_count??'—')+'; даних: '+bytes(s.original_bytes)+'; передано: '+bytes(s.uploaded_bytes)+'; використано наявних: '+bytes(s.reused_bytes));li.append(p);if(s.download){const a=document.createElement('a');a.href=base+'/download/'+job.id;a.textContent='Завантажити ZIP';li.append(a)}if(s.options){const p=document.createElement('p');p.textContent='У копії: матеріали '+(s.options.materials?'так':'ні')+', роботи учнів '+(s.options.students?'так':'ні')+', файли учнів '+(s.options.student_files?'так':'ні');li.append(p)}list.append(li)}
-const notices=document.getElementById('backup-notices');notices.replaceChildren();for(const n of data.backup_notices){const li=document.createElement('li'),b=document.createElement('strong'),p=document.createElement('p');b.textContent=n.title;p.textContent=n.body;li.append(b,p);notices.append(li)}
+renderJobs(data.jobs||[],data.jobs_stats);
+renderNotices(data.backup_notices||[],data.notices_stats);
 }catch(e){/* The last server-rendered state stays available while offline. */}}
 update();setInterval(update,8000);})();
 </script>

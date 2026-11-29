@@ -255,6 +255,36 @@ class StateTests(unittest.TestCase):
             with install_files([(src,target)]): pass
         self.assertEqual(target.read_bytes(),b'old')
 
+    def test_clear_history_keeps_active_and_other_scope_and_removes_download_zip(self):
+        done_id = self.state.enqueue(1, 'download', {'config': {'scope': 'personal', 'repository': 'a'*32}})
+        zip_path = Path(self.temp.name) / (done_id + '.zip')
+        zip_path.write_bytes(b'zip')
+        with self.state.db() as db:
+            db.execute("UPDATE jobs SET status='completed' WHERE id=?", (done_id,))
+        failed_id = self.state.enqueue(1, 'backup', {'config': {'scope': 'personal', 'repository': 'a'*32}})
+        with self.state.db() as db:
+            db.execute("UPDATE jobs SET status='failed' WHERE id=?", (failed_id,))
+        other_scope_id = self.state.enqueue(1, 'backup', {'config': {'scope': 'server', 'repository': 'b'*32}})
+        with self.state.db() as db:
+            db.execute("UPDATE jobs SET status='completed' WHERE id=?", (other_scope_id,))
+        queued_id = self.state.enqueue(1, 'backup', {'config': {'scope': 'personal', 'repository': 'a'*32}})
+        removed = self.state.clear_history(1, scope='personal')
+        self.assertEqual(removed, 2)
+        self.assertFalse(zip_path.exists())
+        remaining = {r['id']: r['status'] for r in self.state.history(1)}
+        self.assertEqual(remaining, {queued_id: 'queued', other_scope_id: 'completed'})
+
+    def test_notices_stats_mark_seen_and_clear_notices(self):
+        self.state.notice(1, 'Резервну копію створено', 'Успішно')
+        self.state.notice(1, 'Помилка резервного копіювання / відновлення', 'Збій')
+        data = page_data(self.state, 1, 'personal')
+        self.assertEqual(data['notices_stats'], {'total': 2, 'unread': 2, 'read': 0, 'unread_errors': 1})
+        self.state.mark_seen(1)
+        after_read = page_data(self.state, 1, 'personal')
+        self.assertEqual(after_read['notices_stats'], {'total': 2, 'unread': 0, 'read': 2, 'unread_errors': 0})
+        self.assertEqual(self.state.clear_notices(1), 2)
+        self.assertEqual(page_data(self.state, 1, 'personal')['notices_stats'], {'total': 0, 'unread': 0, 'read': 0, 'unread_errors': 0})
+
 
 class QueueExecutionTests(unittest.TestCase):
     def setUp(self):

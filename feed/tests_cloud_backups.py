@@ -267,3 +267,50 @@ class CloudBackupRoutesTests(TestCase):
             resp = self.backup_post(action='save', provider='nextcloud', keep_count=invalid)
             self.assertEqual(resp.status_code, 302)
             self.assertEqual(self.store.config(key)['keep_count'], 8)
+
+    def test_collapsible_sections_status_colors_mark_read_and_clear_actions(self):
+        import re
+        owner = Adapter.owner(self.teacher)
+        ok_id = self.store.enqueue(owner, 'backup', {'config': {'scope': 'personal', 'repository': 'c'*32}})
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='completed' WHERE id=?", (ok_id,))
+        err_id = self.store.enqueue(owner, 'backup', {'config': {'scope': 'personal', 'repository': 'c'*32}})
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET status='failed', error='Мережа недоступна' WHERE id=?", (err_id,))
+        queued_id = self.store.enqueue(owner, 'backup', {'config': {'scope': 'personal', 'repository': 'c'*32}})
+        self.store.notice(owner, 'Резервну копію створено', 'Перевірено')
+        self.store.notice(owner, 'Помилка резервного копіювання / відновлення', 'Мережа недоступна')
+
+        html = self.client.get('/teacher/backups').content.decode()
+        details_tags = re.findall(r'<details class="backup-collapsible"[^>]*>', html)
+        self.assertEqual(len(details_tags), 6)
+        self.assertTrue(all(' open' not in tag for tag in details_tags))
+        self.assertIn('✕ Помилок: 1', html)
+        self.assertIn('✓ Успішно: 1', html)
+        self.assertIn('⏳ У процесі: 1', html)
+        self.assertIn('🔔 Нових: 2', html)
+        self.assertIn('backup-item is-completed', html)
+        self.assertIn('backup-item is-failed', html)
+        self.assertIn('backup-item is-error', html)
+        self.assertIn('backup-item is-success', html)
+
+        # Marking read empties the active unread list and moves items into read archive.
+        self.backup_post(action='read')
+        after_read = self.client.get('/teacher/backups').content.decode()
+        self.assertIn('Нових сповіщень немає.', after_read)
+        self.assertIn('Прочитано: 2', after_read)
+        self.assertIn('Переглянути прочитані (2)', after_read)
+        self.assertNotIn('🔔 Нових: 2', after_read)
+
+        # Clearing notices removes all notices.
+        self.backup_post(action='clear_notices')
+        after_clear_notices = self.client.get('/teacher/backups').content.decode()
+        self.assertIn('Немає сповіщень', after_clear_notices)
+
+        # Clearing history deletes completed & failed jobs while preserving queued/running.
+        self.backup_post(action='clear_history')
+        after_clear_history = self.client.get('/teacher/backups').content.decode()
+        self.assertNotIn('Мережа недоступна', after_clear_history)
+        self.assertNotIn('✕ Помилок: 1', after_clear_history)
+        self.assertIn('⏳ У процесі: 1', after_clear_history)
+        self.assertEqual([r['id'] for r in self.store.history(owner)], [queued_id])

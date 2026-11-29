@@ -111,6 +111,15 @@ def check_connection(config):
         raise ValueError('Спочатку вкажіть адресу Nextcloud, користувача й пароль додатка та збережіть налаштування')
 
 
+def _notice_tone(title):
+    text = str(title or '').lower()
+    if any(token in text for token in ('помил', 'перерван', 'вимкнен', 'не вда')):
+        return 'error'
+    if any(token in text for token in ('створено', 'завершено', 'перевірено', 'знайдено', 'підготовлено')):
+        return 'success'
+    return 'info'
+
+
 def page_data(state, owner, scope):
     config = configuration(state, owner, scope)
     public = {key:value for key,value in config.items() if key not in SECRET_FIELDS and key not in GOOGLE_FIELDS}
@@ -135,7 +144,40 @@ def page_data(state, owner, scope):
     if public['needs_connection']:
         snapshots = []
     choices = [{'value':snapshot,'label':datetime.fromtimestamp(int(snapshot.split('-')[0])/1000,ZoneInfo('Europe/Kyiv')).strftime('%d.%m.%Y %H:%M:%S · Київ')} for snapshot in snapshots]
-    return {'backup':public, 'jobs':history, 'snapshots':snapshots, 'snapshot_choices':choices, 'backup_notices':state.notices(owner)}
+    raw_notices = state.notices(owner)
+    notices = []
+    for item in raw_notices:
+        notice = {**item, 'seen': bool(item.get('seen')), 'tone': _notice_tone(item.get('title'))}
+        if item.get('created'):
+            notice['created_label'] = datetime.fromtimestamp(item['created'], ZoneInfo('Europe/Kyiv')).strftime('%d.%m.%Y %H:%M')
+        else:
+            notice['created_label'] = ''
+        notices.append(notice)
+    unread_notices = [n for n in notices if not n['seen']]
+    read_notices = [n for n in notices if n['seen']]
+    jobs_stats = {
+        'total': len(history),
+        'completed': sum(1 for row in history if row.get('status') == 'completed'),
+        'failed': sum(1 for row in history if row.get('status') == 'failed'),
+        'active': sum(1 for row in history if row.get('status') in ('queued', 'running')),
+    }
+    notices_stats = {
+        'total': len(notices),
+        'unread': len(unread_notices),
+        'read': len(read_notices),
+        'unread_errors': sum(1 for n in unread_notices if n['tone'] == 'error'),
+    }
+    return {
+        'backup': public,
+        'jobs': history,
+        'jobs_stats': jobs_stats,
+        'snapshots': snapshots,
+        'snapshot_choices': choices,
+        'backup_notices': notices,
+        'unread_notices': unread_notices,
+        'read_notices': read_notices,
+        'notices_stats': notices_stats,
+    }
 
 
 def enqueue(state, owner, scope, action, form):

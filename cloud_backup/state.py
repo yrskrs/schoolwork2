@@ -102,6 +102,32 @@ class State:
         with self.db() as db:
             db.execute('UPDATE notices SET seen=1 WHERE owner=?',(str(owner),))
 
+    def clear_notices(self, owner):
+        with self.db() as db:
+            cursor = db.execute('DELETE FROM notices WHERE owner=?', (str(owner),))
+            return cursor.rowcount
+
+    def clear_history(self, owner, scope=None):
+        import re
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            where = "owner=? AND status NOT IN ('queued','running')"
+            params = [str(owner)]
+            if scope is not None:
+                where += ' AND scope=?'
+                params.append(str(scope))
+            rows = db.execute(f"SELECT id FROM jobs WHERE {where} AND kind='download'", params).fetchall()
+            cursor = db.execute(f'DELETE FROM jobs WHERE {where}', params)
+            deleted = cursor.rowcount
+        for row in rows:
+            job_id = row['id']
+            if re.fullmatch(r'[a-f0-9]{32}', str(job_id)):
+                try:
+                    (self.root / (job_id + '.zip')).unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return deleted
+
     def cleanup(self):
         import re,shutil
         cutoff=time.time()-86400
