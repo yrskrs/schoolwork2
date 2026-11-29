@@ -1,0 +1,185 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}{{ student_name }} — Здані роботи учня{% endblock %}
+{% block meta_description %}Статистика зданих та оцінених робіт учня без відображення оцінок{% endblock %}
+
+{% block content %}
+<div class="page-wrapper student-portal-page">
+
+    <div class="mobile-filter-bar" role="navigation" aria-label="Фільтр по класах">
+        <a href="{% url 'student_submissions_portal' %}" class="filter-chip">
+            🏠 Всі класи
+        </a>
+        {% for cls in class_groups %}
+        <a href="{% url 'student_submissions_portal' %}?class={{ cls.id }}"
+           class="filter-chip {% if selected_class_id == cls.id|stringformat:'s' %}active{% endif %}">
+            {{ cls.name }}
+        </a>
+        {% endfor %}
+    </div>
+
+    <div class="feed-layout">
+
+        <aside class="sidebar student-filter-sidebar" id="student-summary-sidebar" aria-label="Фільтри та навігація">
+            {% include 'feed/components/student_class_filter.html' with class_filter_groups=class_groups %}
+
+            <div class="sidebar-card" style="background:var(--color-bg-secondary);border-left:4px solid var(--color-primary);">
+                <div style="padding:14px 16px;font-size:12px;line-height:1.5;">
+                    <div style="font-weight:800;color:var(--color-primary);margin-bottom:6px;font-size:13px;">
+                        📌 Про цю сторінку:
+                    </div>
+                    <div style="display:flex;flex-direction:column;gap:8px;color:var(--color-text-secondary);">
+                        <div>Тут видно кількість усіх зданих робіт учня, дати здачі та чи вже виставлено оцінку вчителем.</div>
+                        <div>Числові бали та особисті посилання на цій сторінці приховані.</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="sidebar-card">
+                <div class="sidebar-header">🔗 Навігація</div>
+                <ul class="sidebar-list" role="list">
+                    <li>
+                        <a href="{% url 'student_submissions_portal' %}{% if student_class %}?class={{ student_class.id }}{% endif %}">
+                            <span>←</span>
+                            <span>До списку зданих робіт</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="{% url 'index' %}">
+                            <span>🏠</span>
+                            <span>Стрічка навчальних завдань</span>
+                        </a>
+                    </li>
+                </ul>
+            </div>
+        </aside>
+
+        <div class="feed-main-content">
+
+            <div class="page-hero">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;">
+                    <div>
+                        <div class="page-hero-kicker">Зведена інформація про здачі</div>
+                        <h1 style="margin-bottom:6px;">👤 {{ student_name }}</h1>
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                            {% if student_class %}
+                            <span class="class-prominent-badge" style="font-size:11.5px;">
+                                <span class="class-icon">🏫</span>
+                                <span class="class-text">{{ student_class.name }}</span>
+                            </span>
+                            {% endif %}
+                            <span style="font-size:13px;color:var(--color-text-secondary);">
+                                Усі актуальні здані роботи (без відображення оцінок)
+                            </span>
+                        </div>
+                    </div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                        <a href="{% url 'student_submissions_portal' %}{% if student_class %}?class={{ student_class.id }}{% endif %}" class="btn btn-secondary btn-sm">
+                            ← Назад до всіх робіт
+                        </a>
+                        <a href="{% url 'student_submissions_portal' %}?search={{ student_name|urlencode }}{% if student_class %}&class={{ student_class.id }}{% endif %}" class="btn btn-primary btn-sm">
+                            🔍 Показати картки у списку
+                        </a>
+                    </div>
+                </div>
+
+                <!-- Статистика -->
+                <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:12px;margin-top:16px;">
+                    <div style="background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:14px 16px;">
+                        <div style="font-size:12px;font-weight:700;color:var(--color-text-muted);text-transform:uppercase;letter-spacing:0.03em;">Здано робіт</div>
+                        <div style="font-size:26px;font-weight:900;color:var(--color-text-primary);margin-top:4px;">{{ total_count }}</div>
+                    </div>
+                    <div style="background:rgba(var(--ok-rgb),0.08);border:1px solid rgba(var(--ok-rgb),0.3);border-radius:var(--radius-md);padding:14px 16px;">
+                        <div style="font-size:12px;font-weight:700;color:var(--color-success);text-transform:uppercase;letter-spacing:0.03em;">Оцінено</div>
+                        <div style="font-size:26px;font-weight:900;color:var(--color-success);margin-top:4px;">{{ graded_count }}</div>
+                    </div>
+                    <div style="background:rgba(var(--warn-rgb),0.10);border:1px solid rgba(var(--warn-rgb),0.35);border-radius:var(--radius-md);padding:14px 16px;">
+                        <div style="font-size:12px;font-weight:700;color:var(--color-warning);text-transform:uppercase;letter-spacing:0.03em;">Не оцінено</div>
+                        <div style="font-size:26px;font-weight:900;color:var(--color-warning);margin-top:4px;">{{ ungraded_count }}</div>
+                        {% if rework_count > 0 %}
+                        <div style="font-size:11px;color:var(--color-text-secondary);margin-top:2px;">зокрема на доопрацюванні: {{ rework_count }}</div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- Перелік усіх робіт -->
+            <div style="display:flex;flex-direction:column;gap:12px;">
+                {% for row in submission_rows %}
+                <article class="student-summary-row" style="background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:16px 20px;box-shadow:0 2px 8px rgba(0,0,0,0.03);display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
+                    <div style="flex:1 1 260px;min-width:0;">
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                            <span style="font-size:12px;font-weight:700;color:var(--color-text-muted);">
+                                #{{ forloop.counter }}
+                            </span>
+                            <span style="font-size:12.5px;color:var(--color-text-secondary);font-weight:600;">
+                                📅 Здано: {{ row.submitted_at|date:"d.m.Y H:i" }}
+                            </span>
+                            {% if row.resubmission_attempt > 1 %}
+                            <span class="badge" style="background:rgba(var(--accent-rgb),0.12);color:var(--color-primary);border:1px solid rgba(var(--accent-rgb),0.3);font-size:11px;font-weight:700;padding:2px 7px;border-radius:10px;">
+                                🔄 Спроба #{{ row.resubmission_attempt }}
+                            </span>
+                            {% endif %}
+                        </div>
+
+                        <h3 style="font-size:1.05rem;font-weight:800;margin:0;color:var(--color-text-primary);line-height:1.35;word-break:break-word;">
+                            {% if row.assignment %}
+                            <a href="{% url 'assignment_detail' row.assignment.pk %}" style="color:var(--color-text-primary);text-decoration:none;">
+                                {{ row.assignment.title }}
+                            </a>
+                            {% else %}
+                            <span style="color:var(--color-text-muted);">🗑️ Завдання вилучено</span>
+                            {% endif %}
+                        </h3>
+
+                        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:var(--color-text-muted);">
+                            {% if row.assignment and row.assignment.subject %}
+                            <span>📚 {{ row.assignment.subject.name }}</span>
+                            {% endif %}
+                            {% if row.teacher_name %}
+                            <span>👩‍🏫 {{ row.teacher_name }}</span>
+                            {% endif %}
+                            {% if row.has_files %}
+                            <span>📎 Файлів: {{ row.files_count }}</span>
+                            {% elif row.link_service_label %}
+                            <span>🔗 {{ row.link_service_label }}</span>
+                            {% endif %}
+                        </div>
+                    </div>
+
+                    <div style="flex-shrink:0;text-align:right;">
+                        {% if row.grade_status == 'graded' %}
+                        <span class="badge badge-success" style="font-size:12px;padding:6px 14px;font-weight:800;background:rgba(var(--ok-rgb),0.15);color:var(--color-success);border:1px solid rgba(var(--ok-rgb),0.3);border-radius:20px;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
+                            ✅ Оцінено
+                        </span>
+                        {% if row.graded_at %}
+                        <div style="font-size:11px;color:var(--color-text-muted);margin-top:4px;">
+                            Перевірено: {{ row.graded_at|date:"d.m.Y H:i" }}
+                        </div>
+                        {% endif %}
+                        {% elif row.grade_status == 'rework' %}
+                        <span class="badge" style="font-size:12px;padding:6px 14px;font-weight:800;background:var(--color-warning-light);color:var(--color-warning);border:1px solid color-mix(in srgb, var(--warn) 40%, transparent);border-radius:20px;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
+                            🔄 Не оцінено (на доопрацюванні)
+                        </span>
+                        {% else %}
+                        <span style="font-size:12px;padding:6px 14px;font-weight:700;background:rgba(234,179,8,0.15);color:var(--color-warning);border:1px solid rgba(234,179,8,0.3);border-radius:20px;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
+                            ⏳ Ще не оцінено
+                        </span>
+                        {% endif %}
+                    </div>
+                </article>
+                {% empty %}
+                <div class="sidebar-card" style="padding:40px 20px;text-align:center;">
+                    <div style="font-size:40px;margin-bottom:8px;">📭</div>
+                    <h3 style="margin:0 0 6px;">Зданих робіт ще немає</h3>
+                </div>
+                {% endfor %}
+            </div>
+
+        </div>
+
+    </div>
+
+</div>
+{% endblock %}

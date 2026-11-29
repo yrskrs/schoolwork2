@@ -1369,6 +1369,125 @@ def parse_embed_url(url: str) -> dict:
     }
 
 
+_LINK_SERVICE_DOMAINS = (
+    ('docs.google.com', None),
+    ('drive.google.com', 'Google Диск'),
+    ('drive.usercontent.google.com', 'Google Диск'),
+    ('sites.google.com', 'Google Сайти'),
+    ('colab.research.google.com', 'Google Colab'),
+    ('classroom.google.com', 'Google Клас'),
+    ('jamboard.google.com', 'Google Jamboard'),
+    ('meet.google.com', 'Google Meet'),
+    ('youtube.com', 'YouTube'),
+    ('youtu.be', 'YouTube'),
+    ('vimeo.com', 'Vimeo'),
+    ('scratch.mit.edu', 'Scratch'),
+    ('canva.com', 'Canva'),
+    ('figma.com', 'Figma'),
+    ('gist.github.com', 'GitHub Gist'),
+    ('github.io', 'GitHub Pages'),
+    ('github.com', 'GitHub'),
+    ('gitlab.com', 'GitLab'),
+    ('bitbucket.org', 'Bitbucket'),
+    ('codepen.io', 'CodePen'),
+    ('replit.com', 'Replit'),
+    ('repl.it', 'Replit'),
+    ('codesandbox.io', 'CodeSandbox'),
+    ('jsfiddle.net', 'JSFiddle'),
+    ('stackblitz.com', 'StackBlitz'),
+    ('trinket.io', 'Trinket'),
+    ('onlinegdb.com', 'OnlineGDB'),
+    ('programiz.com', 'Programiz'),
+    ('pythonanywhere.com', 'PythonAnywhere'),
+    ('netlify.app', 'Netlify'),
+    ('vercel.app', 'Vercel'),
+    ('pages.dev', 'Cloudflare Pages'),
+    ('glitch.me', 'Glitch'),
+    ('render.com', 'Render'),
+    ('onrender.com', 'Render'),
+    ('herokuapp.com', 'Heroku'),
+    ('tinkercad.com', 'Tinkercad'),
+    ('geogebra.org', 'GeoGebra'),
+    ('desmos.com', 'Desmos'),
+    ('miro.com', 'Miro'),
+    ('padlet.com', 'Padlet'),
+    ('kahoot.it', 'Kahoot'),
+    ('quizizz.com', 'Quizizz'),
+    ('wayground.com', 'Quizizz'),
+    ('wordwall.net', 'Wordwall'),
+    ('learningapps.org', 'LearningApps'),
+    ('genially.com', 'Genially'),
+    ('genial.ly', 'Genially'),
+    ('prezi.com', 'Prezi'),
+    ('piktochart.com', 'Piktochart'),
+    ('flipsnack.com', 'Flipsnack'),
+    ('calameo.com', 'Calameo'),
+    ('bookcreator.com', 'Book Creator'),
+    ('thinglink.com', 'ThingLink'),
+    ('mindmeister.com', 'MindMeister'),
+    ('coggle.it', 'Coggle'),
+    ('onedrive.live.com', 'OneDrive'),
+    ('1drv.ms', 'OneDrive'),
+    ('sharepoint.com', 'Microsoft SharePoint'),
+    ('office.com', 'Microsoft 365'),
+    ('dropbox.com', 'Dropbox'),
+    ('mega.nz', 'MEGA'),
+    ('icloud.com', 'iCloud'),
+    ('notion.so', 'Notion'),
+    ('notion.site', 'Notion'),
+    ('trello.com', 'Trello'),
+    ('zoom.us', 'Zoom'),
+    ('t.me', 'Telegram'),
+    ('telegram.me', 'Telegram'),
+    ('roblox.com', 'Roblox'),
+    ('tiktok.com', 'TikTok'),
+    ('instagram.com', 'Instagram'),
+    ('bit.ly', 'Сервіс скорочених посилань'),
+    ('tinyurl.com', 'Сервіс скорочених посилань'),
+    ('cutt.ly', 'Сервіс скорочених посилань'),
+    ('is.gd', 'Сервіс скорочених посилань'),
+    ('goo.gl', 'Сервіс скорочених посилань'),
+    ('clck.ru', 'Сервіс скорочених посилань'),
+)
+
+
+def describe_link_service(url):
+    """Повертає безпечну назву сервісу для прикріпленого посилання без самого URL чи коду."""
+    clean_url = (url or '').strip()
+    if not clean_url:
+        return ''
+    if not clean_url.startswith(('http://', 'https://', '//')):
+        clean_url = 'https://' + clean_url
+    try:
+        parsed = urlparse(clean_url)
+        host = (parsed.hostname or '').lower().strip('.')
+        path = (parsed.path or '').lower()
+    except Exception:
+        return 'Зовнішній веб-ресурс'
+
+    if host.startswith('www.'):
+        host = host[4:]
+    elif host.startswith('m.'):
+        host = host[2:]
+
+    if host == 'docs.google.com' or host.endswith('.docs.google.com'):
+        if '/spreadsheets' in path:
+            return 'Google Таблиці'
+        if '/presentation' in path:
+            return 'Google Презентації'
+        if '/forms' in path:
+            return 'Google Форми'
+        if '/drawings' in path:
+            return 'Google Малюнки'
+        return 'Google Документи'
+
+    for domain, label in _LINK_SERVICE_DOMAINS:
+        if label and (host == domain or host.endswith('.' + domain)):
+            return label
+
+    return 'Зовнішній веб-ресурс'
+
+
 def optimize_uploaded_file(uploaded_file):
     """
     Оптимізує завантажений файл: якщо це зображення (JPG, PNG тощо),

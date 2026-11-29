@@ -2955,6 +2955,29 @@ class Submission(models.Model):
             return parse_embed_url(self.link)
         return None
 
+    def get_link_service_label(self):
+        """Повертає назву сервісу прикріпленого посилання без самої адреси."""
+        if not self.link:
+            return ''
+        from .utils import describe_link_service
+        return describe_link_service(self.link)
+
+    def get_portal_summary_query(self):
+        """Повертає query-рядок для переходу на публічну сторінку статистики учня."""
+        from urllib.parse import urlencode
+        if self.student_id:
+            return urlencode({'student_id': self.student_id})
+        params = {}
+        if self.class_group_id:
+            params['class'] = self.class_group_id
+        if self.outside_student_id:
+            params['outside_id'] = str(self.outside_student_id)
+        if self.last_name:
+            params['last_name'] = self.last_name
+        if self.first_name:
+            params['first_name'] = self.first_name
+        return urlencode(params)
+
     def get_files(self):
         """Повертає список усіх прикріплених файлів здачі."""
         file_objs = list(self.files.all())

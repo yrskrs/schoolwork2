@@ -114,9 +114,11 @@
                                     <span class="class-icon">🏫</span>
                                     <span class="class-text">{{ sub.class_group.name }}</span>
                                 </span>
-                                <span style="font-weight:800;font-size:15px;color:var(--color-text-primary);">
+                                <a href="{% url 'student_portal_summary' %}?{{ sub.get_portal_summary_query }}"
+                                   style="font-weight:800;font-size:15px;color:var(--color-primary);text-decoration:none;border-bottom:1px dashed rgba(var(--accent-rgb),0.45);"
+                                   title="Переглянути всі здані роботи та статистику учня">
                                     👤 {{ sub.last_name }} {{ sub.first_name }}
-                                </span>
+                                </a>
                                 {% if sub.resubmission_attempt > 1 %}
                                 <span class="badge" style="background:rgba(var(--accent-rgb),0.12);color:var(--color-primary);border:1px solid rgba(var(--accent-rgb),0.3);font-size:11px;font-weight:800;padding:2px 7px;border-radius:12px;" title="Повторна спроба здачі (актуальна версія)">
                                     🔄 Спроба #{{ sub.resubmission_attempt }} (Актуальна)
@@ -219,11 +221,11 @@
                     <div style="padding:12px 16px;background:var(--color-bg-secondary);border:1px solid var(--color-border);border-radius:var(--radius-md);margin-bottom:12px;display:flex;align-items:center;gap:12px;">
                         <span style="font-size:20px;">🔗</span>
                         <div style="overflow:hidden;">
-                            <div style="font-size:13px;font-weight:700;color:var(--color-text-primary);word-break:break-all;">
-                                {{ sub.link|truncatechars:50 }}
+                            <div style="font-size:13px;font-weight:700;color:var(--color-text-primary);">
+                                {{ sub.get_link_service_label }}
                             </div>
                             <div style="font-size:11px;color:var(--color-text-muted);margin-top:2px;">
-                                🔗 Посилання на виконану роботу
+                                🔗 Посилання на виконану роботу (адресу приховано від інших учнів)
                             </div>
                         </div>
                     </div>
@@ -332,7 +334,7 @@
                                     </div>
                                     {% elif prev.link %}
                                     <div style="font-size:11.5px;color:var(--color-text-secondary);margin-bottom:4px;">
-                                        🔗 {{ prev.link|truncatechars:40 }}
+                                        🔗 {{ prev.get_link_service_label }}
                                     </div>
                                     {% endif %}
 

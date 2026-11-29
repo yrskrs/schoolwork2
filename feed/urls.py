@@ -54,6 +54,7 @@ urlpatterns = [
     path('teacher/submission/<int:submission_id>/authorship-label/', views.submission_authorship_label, name='submission_authorship_label'),
     path('my-submissions/', views.student_submissions_portal, name='student_submissions_portal'),
     path('my-submissions/alias/', views.student_submissions_portal, name='my_submissions'),
+    path('my-submissions/student/', views.student_portal_summary, name='student_portal_summary'),
 
 
     # ── Майстер першого запуску та авторизація вчителя ───────────────────────

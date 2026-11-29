@@ -738,6 +738,136 @@ def student_submissions_portal(request):
     })
 
 
+def _portal_submission_grade_status(sub):
+    """Класифікує статус перевірки роботи для публічної статистики учня без розкриття балу."""
+    raw_grade = str(getattr(sub, 'grade', '') or '').strip()
+    if not raw_grade:
+        return 'ungraded'
+    if raw_grade.lower() in {'доопрацювати', 'доопрацювання', 'д'}:
+        return 'rework'
+    return 'graded'
+
+
+def student_portal_summary(request):
+    """
+    Публічна зведена сторінка учня з порталу «Здані роботи»:
+    - Показує, скільки робіт здано, скільки оцінено, а скільки ще ні;
+    - Перелічує всі здані роботи з датами та статусом (без оцінок і без повних посилань).
+    """
+    import uuid
+    from .student_matcher import is_same_student_identity
+
+    class_groups = scope_classes(request, teaching_classes(ClassGroup.objects.all())).order_by('grade', 'letter', 'name')
+    base_qs = scope_submissions(
+        request,
+        Submission.objects.filter(is_latest_attempt=True)
+        .select_related('assignment', 'class_group', 'teacher', 'assignment__subject', 'assignment__teacher')
+        .prefetch_related('files')
+        .order_by('-submitted_at'),
+    )
+
+    student_id = (request.GET.get('student_id') or '').strip()
+    outside_id = (request.GET.get('outside_id') or '').strip()
+    class_id = (request.GET.get('class') or '').strip()
+    last_name = (request.GET.get('last_name') or '').strip()
+    first_name = (request.GET.get('first_name') or '').strip()
+
+    student_obj = None
+    student_class = None
+    student_name = ''
+    matched_subs = []
+
+    if student_id:
+        if not student_id.isdigit():
+            raise Http404('Профіль учня не знайдено.')
+        student_obj = get_object_or_404(Student.objects.select_related('class_group'), pk=int(student_id))
+        if not scope_classes(request, ClassGroup.objects.filter(pk=student_obj.class_group_id)).exists():
+            raise Http404('Учня не знайдено.')
+        student_name = f"{student_obj.last_name} {student_obj.first_name}".strip()
+        student_class = student_obj.class_group
+        direct_qs = base_qs.filter(student_id=student_obj.pk)
+        matched_subs = list(direct_qs)
+        seen_ids = {s.pk for s in matched_subs}
+        for sub in base_qs.filter(student__isnull=True, outside_student_id__isnull=True, class_group_id=student_obj.class_group_id):
+            if sub.pk not in seen_ids and is_same_student_identity(
+                student_obj.last_name, student_obj.first_name, sub.last_name, sub.first_name
+            ):
+                matched_subs.append(sub)
+                seen_ids.add(sub.pk)
+        matched_subs.sort(key=lambda s: s.submitted_at, reverse=True)
+    elif outside_id:
+        try:
+            uid = uuid.UUID(outside_id)
+        except (ValueError, TypeError):
+            raise Http404('Профіль учня не знайдено.')
+        qs = base_qs.filter(outside_student_id=uid)
+        if class_id.isdigit():
+            qs = qs.filter(class_group_id=int(class_id))
+        matched_subs = list(qs)
+        if not matched_subs:
+            raise Http404('Зданих робіт учня не знайдено.')
+        student_name = f"{matched_subs[0].last_name} {matched_subs[0].first_name}".strip()
+        student_class = matched_subs[0].class_group
+    else:
+        if not (last_name or first_name):
+            raise Http404('Учня не вказано.')
+        qs = base_qs
+        if class_id.isdigit():
+            qs = qs.filter(class_group_id=int(class_id))
+        for sub in qs:
+            if is_same_student_identity(last_name, first_name, sub.last_name, sub.first_name):
+                matched_subs.append(sub)
+        if not matched_subs:
+            raise Http404('Зданих робіт учня не знайдено.')
+        student_name = f"{matched_subs[0].last_name} {matched_subs[0].first_name}".strip() or f"{last_name} {first_name}".strip()
+        student_class = matched_subs[0].class_group
+
+    submission_rows = []
+    graded_count = 0
+    rework_count = 0
+    ungraded_only_count = 0
+    for sub in matched_subs:
+        grade_status = _portal_submission_grade_status(sub)
+        if grade_status == 'graded':
+            graded_count += 1
+        elif grade_status == 'rework':
+            rework_count += 1
+        else:
+            ungraded_only_count += 1
+        submission_rows.append({
+            'id': sub.pk,
+            'assignment': sub.assignment,
+            'class_group': sub.class_group,
+            'submitted_at': sub.submitted_at,
+            'graded_at': sub.graded_at,
+            'resubmission_attempt': sub.resubmission_attempt,
+            'grade_status': grade_status,
+            'has_files': bool(sub.files.all() or sub.file),
+            'files_count': len(sub.files.all()) if sub.files.all() else (1 if sub.file else 0),
+            'link_service_label': sub.get_link_service_label(),
+            'teacher_name': (
+                sub.assignment.teacher.full_name
+                if sub.assignment and sub.assignment.teacher
+                else (sub.teacher.full_name if sub.teacher else '')
+            ),
+        })
+
+    total_count = len(submission_rows)
+    ungraded_count = rework_count + ungraded_only_count
+
+    return render(request, 'feed/student_portal_summary.html', {
+        'student_name': student_name,
+        'student_class': student_class,
+        'class_groups': class_groups,
+        'selected_class_id': str(student_class.id) if student_class else None,
+        'total_count': total_count,
+        'graded_count': graded_count,
+        'ungraded_count': ungraded_count,
+        'rework_count': rework_count,
+        'submission_rows': submission_rows,
+    })
+
+
 
 def clear_class_filter(request):
     """Скидає фільтр класу з сесії."""

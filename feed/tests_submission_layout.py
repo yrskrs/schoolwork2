@@ -9,7 +9,8 @@ from django.utils import timezone
 from lxml import html
 
 from .middleware import set_has_admin
-from .models import Assignment, AssignmentFile, AssignmentLink, ClassGroup, Submission, Subject, Teacher
+from .models import Assignment, AssignmentFile, AssignmentLink, ClassGroup, Student, Submission, Subject, Teacher
+from .utils import describe_link_service
 
 
 class StudentSubmissionLayoutTests(TestCase):
@@ -247,3 +248,144 @@ class StudentSubmissionLayoutTests(TestCase):
         )
         fresh.refresh_from_db()
         self.assertFalse(fresh.allow_manual_student_entry)
+
+
+class StudentSubmissionsPortalTests(TestCase):
+    def setUp(self):
+        set_has_admin(True)
+        user = User.objects.create_user('portal_teacher', password='test-password')
+        self.teacher = Teacher.objects.create(user=user, full_name='Вчитель Порталу')
+        self.subject = Subject.objects.create(name='Інформатика')
+        self.group = ClassGroup.objects.create(name='8-А', grade=8, letter='А')
+        self.other_group = ClassGroup.objects.create(name='8-Б', grade=8, letter='Б')
+        self.student = Student.objects.create(class_group=self.group, first_name='Олена', last_name='Шевченко')
+        self.other_student = Student.objects.create(class_group=self.other_group, first_name='Ігор', last_name='Бондар')
+        self.a1 = Assignment.objects.create(
+            teacher=self.teacher, subject=self.subject, title='Веб-завдання 1',
+            description='Створіть документ.', status=Assignment.STATUS_PUBLISHED,
+        )
+        self.a2 = Assignment.objects.create(
+            teacher=self.teacher, subject=self.subject, title='Проєкт Scratch',
+            description='Зробіть гру.', status=Assignment.STATUS_PUBLISHED,
+        )
+        self.a3 = Assignment.objects.create(
+            teacher=self.teacher, subject=self.subject, title='Таблиця бюджету',
+            description='Обчисліть суми.', status=Assignment.STATUS_PUBLISHED,
+        )
+        for a in (self.a1, self.a2, self.a3):
+            a.classes.add(self.group, self.other_group)
+
+    def test_describe_link_service_hides_urls_and_shortener_codes(self):
+        cases = [
+            ('https://docs.google.com/document/d/1SecretId/edit', 'Google Документи'),
+            ('https://docs.google.com/spreadsheets/d/1SecretSheet/edit', 'Google Таблиці'),
+            ('https://docs.google.com/presentation/d/1SecretDeck/edit', 'Google Презентації'),
+            ('https://drive.google.com/file/d/1SecretDrive/view', 'Google Диск'),
+            ('https://youtu.be/dQw4w9WgXcQ', 'YouTube'),
+            ('https://scratch.mit.edu/projects/987654321/', 'Scratch'),
+            ('https://www.canva.com/design/DAGsecret/view', 'Canva'),
+            ('https://github.com/student/secret-repo', 'GitHub'),
+            ('https://student.github.io/site/', 'GitHub Pages'),
+            ('https://bit.ly/3ShortSecret', 'Сервіс скорочених посилань'),
+            ('https://my-private-domain.example/secret-page', 'Зовнішній веб-ресурс'),
+        ]
+        for raw_url, expected in cases:
+            label = describe_link_service(raw_url)
+            self.assertEqual(label, expected)
+            self.assertNotIn('Secret', label)
+            self.assertNotIn('3ShortSecret', label)
+            self.assertNotIn('secret-page', label)
+
+    def test_portal_shows_service_name_instead_of_attached_link_url(self):
+        prev = Submission.objects.create(
+            assignment=self.a1, student=self.student, class_group=self.group,
+            teacher=self.teacher, first_name='Олена', last_name='Шевченко',
+            link='https://bit.ly/3PrevSecretCode', is_latest_attempt=False, resubmission_attempt=1,
+        )
+        Submission.objects.create(
+            assignment=self.a1, student=self.student, class_group=self.group,
+            teacher=self.teacher, first_name='Олена', last_name='Шевченко',
+            link='https://docs.google.com/document/d/1CurrentSecretDocId/edit',
+            previous_submission=prev, is_latest_attempt=True, resubmission_attempt=2,
+        )
+
+        resp = self.client.get(reverse('student_submissions_portal'))
+        self.assertEqual(resp.status_code, 200)
+        body = resp.content.decode('utf-8')
+        self.assertIn('Google Документи', body)
+        self.assertIn('Сервіс скорочених посилань', body)
+        self.assertNotIn('1CurrentSecretDocId', body)
+        self.assertNotIn('3PrevSecretCode', body)
+        self.assertNotIn('bit.ly', body)
+        self.assertNotIn('docs.google.com', body)
+        self.assertContains(resp, reverse('student_portal_summary'))
+
+    def test_student_portal_summary_counts_dates_and_hides_grades(self):
+        # Attempt 1 replaced (must not inflate counts)
+        prev = Submission.objects.create(
+            assignment=self.a1, student=self.student, class_group=self.group,
+            teacher=self.teacher, first_name='Олена', last_name='Шевченко',
+            link='https://bit.ly/3OldSecret', is_latest_attempt=False, resubmission_attempt=1,
+        )
+        # Active graded work (mark 11 must stay hidden)
+        Submission.objects.create(
+            assignment=self.a1, student=self.student, class_group=self.group,
+            teacher=self.teacher, first_name='Олена', last_name='Шевченко',
+            link='https://docs.google.com/document/d/1SecretDoc/edit',
+            grade='11', graded_at=timezone.now(),
+            student_ai_grade='10', ai_suggested_grade='10',
+            previous_submission=prev, is_latest_attempt=True, resubmission_attempt=2,
+        )
+        # Active ungraded work
+        Submission.objects.create(
+            assignment=self.a2, student=self.student, class_group=self.group,
+            teacher=self.teacher, first_name='Олена', last_name='Шевченко',
+            link='https://scratch.mit.edu/projects/999111222/',
+            is_latest_attempt=True,
+        )
+        # Active rework work
+        Submission.objects.create(
+            assignment=self.a3, student=self.student, class_group=self.group,
+            teacher=self.teacher, first_name='Олена', last_name='Шевченко',
+            grade='Доопрацювати', is_latest_attempt=True,
+        )
+
+        # Any student/visitor can view the summary page for a student
+        url = reverse('student_portal_summary') + f'?student_id={self.student.pk}'
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context['total_count'], 3)
+        self.assertEqual(resp.context['graded_count'], 1)
+        self.assertEqual(resp.context['ungraded_count'], 2)
+        self.assertEqual(resp.context['rework_count'], 1)
+
+        doc = html.fromstring(resp.content)
+        text = doc.text_content()
+        self.assertIn('Шевченко Олена', text)
+        self.assertIn('Веб-завдання 1', text)
+        self.assertIn('Проєкт Scratch', text)
+        self.assertIn('Таблиця бюджету', text)
+        self.assertIn('Оцінено', text)
+        self.assertIn('Ще не оцінено', text)
+        self.assertIn('на доопрацюванні', text)
+        self.assertIn('Google Документи', text)
+        self.assertIn('Scratch', text)
+        # Numeric marks and private URLs must never leak
+        body = resp.content.decode('utf-8')
+        self.assertNotIn('1SecretDoc', body)
+        self.assertNotIn('999111222', body)
+        self.assertFalse(doc.xpath('.//article[@class="student-summary-row"]//*[not(*) and normalize-space(text())="11"]'))
+        self.assertFalse(doc.xpath('.//article[@class="student-summary-row"]//*[not(*) and normalize-space(text())="10"]'))
+
+    def test_student_portal_summary_supports_manual_student_name_query(self):
+        sub = Submission.objects.create(
+            assignment=self.a2, class_group=self.other_group, teacher=self.teacher,
+            first_name='Максим', last_name='Коваль', link='https://canva.com/design/secret123',
+        )
+        resp = self.client.get(reverse('student_portal_summary') + '?' + sub.get_portal_summary_query())
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context['total_count'], 1)
+        self.assertEqual(resp.context['graded_count'], 0)
+        self.assertEqual(resp.context['ungraded_count'], 1)
+        self.assertContains(resp, 'Canva')
+        self.assertNotContains(resp, 'secret123')
