@@ -1,5 +1,16 @@
 [
   {
+    "version": "4.20.0",
+    "date": "2026-11-29",
+    "title": "[UI] Виправлення відображення попередньої оцінки ШІ для учнів та підтримка HTML-робіт",
+    "changes": [
+      "Додано веб- та розміткові формати (.html, .htm, .xhtml, .css, .xml, .json, .yaml, .yml) до TEXT_DOCUMENT_EXTENSIONS у feed/ai_file_passport.py, щоб веб-сторінки учнів отримували верифікований текстовий паспорт замість статусу «файл не підлягає аудиту».",
+      "Покращено зіставлення критеріїв evaluation_plan і criteria_results у feed/gemini_service.py (резервне зіставлення за спільними ключовими токенами) та скориговано assessment_policy у feed/ai_context.py: якщо активні ГР НУШ оцінено (groups_ratio <= threshold), переформульовані назви критеріїв у плані більше не блокують числову оцінку.",
+      "Виправлено помилку ReferenceError (відсутня змінна alertColor) при відображенні підозри на ШІ в templates/feed/submit_success.html та додано явний інформаційний блок у templates/feed/submit_success.html і templates/feed/submission_detail.html для випадків, коли оцінку притримано до ручної перевірки вчителем (feed/views.py передає assessment_blocked).",
+      "Прибрано strip_tags із feed/ai_student_feedback.py, щоб назви HTML-тегів (<p>, <b>, <h1>) у порадах учню не зникали, та додано автотести в feed/tests_ai_context_evidence.py і feed/tests_ai_student_feedback.py."
+    ]
+  },
+  {
     "version": "4.19.0",
     "date": "2026-11-29",
     "title": "[UI] Згортання блоків, очищення історії й сповіщень та кольорові статуси на сторінці резервних копій",
