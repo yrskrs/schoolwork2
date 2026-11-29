@@ -36,3 +36,10 @@ class BestCriteriaMatchTests(SimpleTestCase):
     def test_used_raw_result_is_not_reused(self):
         rows = [{'criterion': 'Теги HTML'}, {'criterion': 'HTML-теги'}]
         self.assertEqual(best_criteria_match('HTML-теги', rows, {0}), 1)
+
+    def test_rephrased_multiword_criteria_with_extra_detail_still_match(self):
+        rows = [{'criterion': 'Теги h1, h6, p, b, i, заголовки та HTML-коментарі', 'status': 'completed'}]
+        self.assertEqual(
+            best_criteria_match('Використання тегів h1, h6, p, b, i, коментарів', rows),
+            0,
+        )

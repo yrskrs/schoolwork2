@@ -90,7 +90,7 @@ def save_config(state, owner, scope, form):
         config['keep_count'] = keep_count
     else:
         config['keep_count'] = _normalize_keep_count(old.get('keep_count', DEFAULT_KEEP_SNAPSHOTS))
-    previous_keep = old.get('keep_count', DEFAULT_KEEP_SNAPSHOTS)
+    previous_keep = _normalize_keep_count(old.get('keep_count', DEFAULT_KEEP_SNAPSHOTS))
     if config['keep_count'] < previous_keep and form.get('confirm_keep_reduction') not in ('1', 'on', 'true', True):
         raise ValueError(
             f'Зменшення ліміту до {config["keep_count"]} видалить '

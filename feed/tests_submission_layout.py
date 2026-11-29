@@ -438,3 +438,13 @@ class StudentSubmissionsPortalTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.context['rework_count'], 1)
         self.assertEqual(resp.context['graded_count'], 0)
+
+    def test_summary_matches_apostrophe_variants_in_manual_names(self):
+        Submission.objects.create(
+            assignment=self.a1, class_group=self.group, teacher=self.teacher,
+            first_name='Олена', last_name='Д’яченко', is_latest_attempt=True)
+        for apostrophe_variant in ("Д'яченко", 'Дʼяченко', 'Д’яченко'):
+            resp = self.client.get(reverse('student_portal_summary'), {
+                'class': self.group.pk, 'last_name': apostrophe_variant, 'first_name': 'Олена'})
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp.context['total_count'], 1)

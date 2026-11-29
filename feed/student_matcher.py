@@ -163,7 +163,7 @@ def normalized_student_name(last_name: str, first_name: str) -> Tuple[str, str]:
     для пошуку й підказок, де терпимість до відмінків/одруків бажана.
     """
     def norm(value: str) -> str:
-        text = str(value or '').casefold().replace('’', "'").replace('`', "'")
+        text = str(value or '').casefold().replace('’', "'").replace('ʼ', "'").replace('`', "'")
         text = re.sub(r"[^\w\s'’-]+", ' ', text, flags=re.UNICODE)
         return re.sub(r'\s+', ' ', text).strip()
 

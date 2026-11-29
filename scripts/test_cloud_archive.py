@@ -185,6 +185,11 @@ class StateTests(unittest.TestCase):
         # Stored values below 5 are safely clamped up to 5 when read.
         self.state.save(profile(1, 'personal'), {**saved, 'keep_count': 2})
         self.assertEqual(configuration(self.state, 1, 'personal')['keep_count'], 5)
+        # String/legacy keep_count in saved config does not crash save_config comparison.
+        self.state.save(profile(1, 'personal'), {**saved, 'keep_count': '12'})
+        updated = save_config(self.state, 1, 'personal', {'provider': 'nextcloud', 'keep_count': '10',
+                                                          'confirm_keep_reduction': 'on'})
+        self.assertEqual(updated['keep_count'], 10)
 
     def test_unsupported_provider_cannot_be_saved_or_constructed(self):
         from cloud_backup.remote import transport

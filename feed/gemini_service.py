@@ -10724,9 +10724,13 @@ def best_criteria_match(plan_name, raw_results, used_indices=None):
             continue
         union = target_tokens | candidate_tokens
         score = len(intersection) / len(union) if union else 0.0
+        min_len = min(len(target_tokens), len(candidate_tokens))
+        overlap_min = len(intersection) / min_len if min_len else 0.0
         single_exact = (len(target_tokens) == 1 and len(candidate_tokens) == 1
                         and len(intersection) == 1)
-        if (len(intersection) >= 2 and score >= 0.6) or single_exact:
+        if ((len(intersection) >= 2 and score >= 0.6)
+                or (len(intersection) >= 3 and overlap_min >= 0.6 and score >= 0.45)
+                or single_exact):
             if score > best_score:
                 best_idx, best_score = idx, score
     return best_idx

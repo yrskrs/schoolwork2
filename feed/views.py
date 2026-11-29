@@ -751,6 +751,15 @@ def _portal_query_text(value, limit=60):
     return str(value or '').strip()[:limit]
 
 
+def _portal_sql_name_filter(term):
+    """Формує SQL-фільтр за найдовшим фрагментом без апострофа/дефісу."""
+    parts = [p for p in re.split(r"[\s'’ʼ`-]+", str(term or '').strip()) if len(p) >= 3]
+    if parts:
+        chunk = max(parts, key=len)
+        return Q(last_name__icontains=chunk) | Q(first_name__icontains=chunk)
+    return Q(last_name__iexact=term) | Q(first_name__iexact=term)
+
+
 def _portal_name_matches(last_query, first_query, sub):
     """Строгий збіг ПІБ для зведення: без difflib і без злиття схожих прізвищ."""
     from .student_matcher import normalized_student_name
@@ -838,11 +847,12 @@ def student_portal_summary(request):
         qs = base_qs
         if class_id.isdigit():
             qs = qs.filter(class_group_id=int(class_id))
-        # Дешевий попередній фільтр у БД; остаточне рішення — строгий _portal_name_matches.
+        # Дешевий попередній фільтр у БД без залежності від символу апострофа;
+        # остаточне рішення приймає строгий _portal_name_matches.
         if last_name:
-            qs = qs.filter(Q(last_name__iexact=last_name) | Q(first_name__iexact=last_name))
+            qs = qs.filter(_portal_sql_name_filter(last_name))
         if first_name:
-            qs = qs.filter(Q(first_name__iexact=first_name) | Q(last_name__iexact=first_name))
+            qs = qs.filter(_portal_sql_name_filter(first_name))
         matched_subs = [sub for sub in qs if _portal_name_matches(last_name, first_name, sub)]
         if not matched_subs:
             raise Http404('Зданих робіт учня не знайдено.')
