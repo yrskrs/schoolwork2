@@ -29,6 +29,7 @@ def teacher_stats_context(request):
         'all_classes': [],
         'reschedule_reason_choices': AssignmentRescheduleLog.REASON_CHOICES,
         'teacher_conducted_lessons': None,
+        'pending_schedule_review': None,
         'site_version': SITE_VERSION_SHORT,
         'site_version_full': SITE_VERSION,
         'changelog_data': CHANGELOG_DATA,
@@ -69,7 +70,9 @@ def teacher_stats_context(request):
                 context['upcoming_notifications'] = notifs
                 context['unread_notifications_count'] = len([n for n in notifs if n.get('type') == 'missing_task'])
 
-                # Лічильник проведених уроків вчителя
+                # Лічильник проведених уроків вчителя та статус перегляду розкладу нового семестру
+                from .academic_periods import get_teacher_pending_schedule_review
+                context['pending_schedule_review'] = get_teacher_pending_schedule_review(teacher)
                 context['teacher_conducted_lessons'] = teacher.get_conducted_lessons_info()
         except Exception:
             pass

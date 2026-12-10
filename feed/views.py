@@ -71,7 +71,17 @@ from .models import (
     Submission, SubmissionFile, SubmissionComment, SubmissionActivityLog, School, log_submission_activity,
     AISettings, AI_PROVIDER_CHOICES, DEFAULT_NUS_SYSTEM_PROMPT, DEFAULT_NUS_GR_SYSTEM_PROMPT, AICriteriaPreset, DEFAULT_TRADITIONAL_SYSTEM_PROMPT,
     BellSchedule, TeacherLessonSchedule, AssignmentScheduleTarget, SystemNotification,
-    AssignmentRescheduleLog, AIErrorLog
+    AssignmentRescheduleLog, AIErrorLog, AcademicYear, Semester, TeacherSemesterScheduleState
+)
+from .academic_periods import (
+    copy_semester_schedule,
+    ensure_teacher_semester_rollover,
+    get_active_semester_for_date,
+    get_current_or_target_semester,
+    get_schedules_queryset_for_teacher,
+    get_teacher_pending_schedule_review,
+    handle_academic_period_post,
+    mark_semester_schedule_reviewed,
 )
 
 from .login_throttle import record_failure, wait_seconds
@@ -1447,6 +1457,7 @@ def teacher_live_status(request):
     live_status = get_teacher_live_lesson_status(teacher, now_dt=now_dt)
     notifs = get_teacher_upcoming_notifications(teacher, now_dt=now_dt)
     conducted_info = teacher.get_conducted_lessons_info()
+    pending_review = get_teacher_pending_schedule_review(teacher, ref_date=now_dt.date())
 
     assignments_qs = Assignment.objects.filter(teacher=teacher)
     counts = {
@@ -1513,6 +1524,12 @@ def teacher_live_status(request):
         'pending_submissions_count': pending_count,
         'counts': counts,
         'conducted_lessons': conducted_info,
+        'pending_schedule_review': ({
+            'semester_id': pending_review.semester_id,
+            'semester_name': pending_review.semester.name,
+            'copied_from_name': pending_review.copied_from_semester.name if pending_review.copied_from_semester else '',
+            'review_url': f"{reverse('teacher_students')}?tab=schedule&semester={pending_review.semester_id}&mode=edit",
+        } if pending_review else None),
     })
 
 
@@ -1628,8 +1645,8 @@ def assignment_create(request):
                 assignment.save(update_fields=['description'])
 
             # ── Зберігаємо прив'язку до розкладу уроків для класів
-            teacher_lesson_schedules = TeacherLessonSchedule.objects.filter(teacher=teacher).select_related('bell_slot', 'class_group')
             base_date = timezone.localtime(assignment.published_at or assignment.scheduled_at or timezone.now()).date()
+            teacher_lesson_schedules = get_schedules_queryset_for_teacher(teacher, ref_date=base_date).select_related('bell_slot', 'class_group')
             curr_dow = base_date.weekday() + 1
 
             for class_obj in assignment.classes.all():
@@ -1702,7 +1719,18 @@ def assignment_create(request):
     AICriteriaPreset.ensure_default_presets()
     criteria_presets = AICriteriaPreset.objects.all()
 
-    teacher_lesson_schedules = list(TeacherLessonSchedule.objects.filter(teacher=teacher).select_related('bell_slot', 'class_group').order_by('day_of_week', 'bell_slot__lesson_number'))
+    ref_date_for_form = timezone.localdate()
+    if request.method == 'GET' and request.GET.get('lesson_date'):
+        try:
+            from datetime import date as _date
+            ref_date_for_form = _date.fromisoformat(request.GET['lesson_date'])
+        except ValueError:
+            pass
+    teacher_lesson_schedules = list(
+        get_schedules_queryset_for_teacher(teacher, ref_date=ref_date_for_form)
+        .select_related('bell_slot', 'class_group')
+        .order_by('day_of_week', 'bell_slot__lesson_number')
+    )
     initial_target_dates = {}
     if request.method == 'GET' and form.initial.get('classes') and request.GET.get('lesson_date'):
         try:
@@ -1868,8 +1896,8 @@ def assignment_edit(request, pk):
                     )
 
             # ── Оновлюємо прив'язку до розкладу уроків
-            teacher_lesson_schedules_all = TeacherLessonSchedule.objects.filter(teacher=teacher).select_related('bell_slot', 'class_group')
             base_date = timezone.localtime(assignment.published_at or assignment.scheduled_at or timezone.now()).date()
+            teacher_lesson_schedules_all = get_schedules_queryset_for_teacher(teacher, ref_date=base_date).select_related('bell_slot', 'class_group')
             curr_dow = base_date.weekday() + 1
 
             for class_obj in assignment.classes.all():
@@ -1935,7 +1963,12 @@ def assignment_edit(request, pk):
     AICriteriaPreset.ensure_default_presets()
     criteria_presets = AICriteriaPreset.objects.all()
 
-    teacher_lesson_schedules = list(TeacherLessonSchedule.objects.filter(teacher=teacher).select_related('bell_slot', 'class_group').order_by('day_of_week', 'bell_slot__lesson_number'))
+    edit_ref_date = timezone.localtime(assignment.published_at or assignment.created_at or timezone.now()).date()
+    teacher_lesson_schedules = list(
+        get_schedules_queryset_for_teacher(teacher, ref_date=edit_ref_date)
+        .select_related('bell_slot', 'class_group')
+        .order_by('day_of_week', 'bell_slot__lesson_number')
+    )
     existing_targets = {t.class_group_id: (t.target_day_of_week, t.bell_slot_id) for t in assignment.schedule_targets.all()}
     existing_target_dates = {t.class_group_id: (t.target_date.strftime('%Y-%m-%d') if t.target_date else '') for t in assignment.schedule_targets.all()}
     for sch in teacher_lesson_schedules:
@@ -2107,7 +2140,7 @@ def assignment_duplicate(request, pk):
     # Зберігаємо прив'язку до уроку(ів) для нового завдання
     base_date = timezone.localtime(now).date()
     curr_dow = base_date.weekday() + 1
-    teacher_lesson_schedules = TeacherLessonSchedule.objects.filter(teacher=teacher).select_related('bell_slot')
+    teacher_lesson_schedules = get_schedules_queryset_for_teacher(teacher, ref_date=base_date).select_related('bell_slot')
 
     for class_obj in target_classes:
         target_slot_val = request.POST.get(f"duplicate_target_slot_{class_obj.id}") or request.POST.get("duplicate_target_slot")
@@ -5972,6 +6005,15 @@ def teacher_students(request):
     # Обробка дій через POST
     if request.method == 'POST':
         action = request.POST.get('action')
+        handled_period, period_query = handle_academic_period_post(request, teacher=teacher)
+        if handled_period:
+            q_parts = ['tab=schedule']
+            if period_query.get('semester'):
+                q_parts.append(f"semester={period_query['semester']}")
+            elif period_query.get('academic_year'):
+                q_parts.append(f"academic_year={period_query['academic_year']}")
+            return redirect(f"{reverse('teacher_students')}?{'&'.join(q_parts)}")
+
         if action == 'add_student':
             add_form = StudentForm(request.POST)
             if add_form.is_valid():
@@ -5992,6 +6034,9 @@ def teacher_students(request):
             saved_count = 0
             cleared_count = 0
 
+            sem_id_str = (request.POST.get('semester_id') or '').strip()
+            target_semester = Semester.objects.filter(pk=int(sem_id_str)).first() if sem_id_str.isdigit() else get_current_or_target_semester()
+
             for day_num in days_list:
                 for slot in bell_slots_all:
                     class_key = f"cell_{day_num}_{slot.id}_class"
@@ -6005,6 +6050,7 @@ def teacher_students(request):
                         subject_id = int(subject_id_str) if (subject_id_str and subject_id_str.isdigit()) else None
                         TeacherLessonSchedule.objects.update_or_create(
                             teacher=teacher,
+                            semester=target_semester,
                             day_of_week=day_num,
                             bell_slot=slot,
                             defaults={
@@ -6016,18 +6062,54 @@ def teacher_students(request):
                     else:
                         deleted, _ = TeacherLessonSchedule.objects.filter(
                             teacher=teacher,
+                            semester=target_semester,
                             day_of_week=day_num,
                             bell_slot=slot
                         ).delete()
                         if deleted:
                             cleared_count += 1
 
+            if target_semester:
+                mark_semester_schedule_reviewed(teacher, target_semester)
+                messages.success(request, f"Розклад для «{target_semester.name}» збережено! Зафіксовано {saved_count} уроків на тиждень.")
+                return redirect(f"{reverse('teacher_students')}?tab=schedule&semester={target_semester.id}")
+
             messages.success(request, f"Тижневий розклад уроків збережено! Зафіксовано {saved_count} уроків на тиждень.")
             return redirect(f"{reverse('teacher_students')}?tab=schedule")
 
         elif action == 'clear_teacher_schedule' and teacher:
-            TeacherLessonSchedule.objects.filter(teacher=teacher).delete()
+            sem_id_str = (request.POST.get('semester_id') or '').strip()
+            target_semester = Semester.objects.filter(pk=int(sem_id_str)).first() if sem_id_str.isdigit() else get_current_or_target_semester()
+            TeacherLessonSchedule.objects.filter(teacher=teacher, semester=target_semester).delete()
+            if target_semester:
+                mark_semester_schedule_reviewed(teacher, target_semester)
+                messages.success(request, f"Розклад уроків для «{target_semester.name}» успішно очищено.")
+                return redirect(f"{reverse('teacher_students')}?tab=schedule&semester={target_semester.id}")
             messages.success(request, "Ваш тижневий розклад уроків успішно очищено.")
+            return redirect(f"{reverse('teacher_students')}?tab=schedule")
+
+        elif action == 'copy_semester_schedule' and teacher:
+            src_id = (request.POST.get('source_semester_id') or '').strip()
+            dst_id = (request.POST.get('target_semester_id') or '').strip()
+            src_sem = Semester.objects.filter(pk=int(src_id)).first() if src_id.isdigit() else None
+            dst_sem = Semester.objects.filter(pk=int(dst_id)).first() if dst_id.isdigit() else None
+            if not src_sem or not dst_sem:
+                messages.error(request, 'Оберіть коректний семестр-джерело та цільовий семестр.')
+                return redirect(f"{reverse('teacher_students')}?tab=schedule")
+            copied = copy_semester_schedule(teacher, src_sem, dst_sem, mark_for_review=False, overwrite=True)
+            if copied:
+                messages.success(request, f"Скопійовано {copied} уроків з «{src_sem.name}» у «{dst_sem.name}». Тепер ви можете відредагувати розклад! 📋")
+            else:
+                messages.warning(request, f"У семестрі «{src_sem.name}» немає уроків для копіювання.")
+            return redirect(f"{reverse('teacher_students')}?tab=schedule&semester={dst_sem.id}&mode=edit")
+
+        elif action == 'confirm_semester_schedule_review' and teacher:
+            sem_id_str = (request.POST.get('semester_id') or '').strip()
+            target_semester = Semester.objects.filter(pk=int(sem_id_str)).first() if sem_id_str.isdigit() else None
+            if target_semester:
+                mark_semester_schedule_reviewed(teacher, target_semester)
+                messages.success(request, f"Розклад для «{target_semester.name}» підтверджено! ✅")
+                return redirect(f"{reverse('teacher_students')}?tab=schedule&semester={target_semester.id}")
             return redirect(f"{reverse('teacher_students')}?tab=schedule")
 
     ukr_weekdays = {
@@ -6040,6 +6122,85 @@ def teacher_students(request):
         6: 'Неділя',
     }
 
+    now_dt = timezone.localtime(timezone.now())
+    today_date = now_dt.date()
+    today_weekday = today_date.weekday() + 1  # 1=Понеділок .. 7=Неділя
+    current_time = now_dt.time()
+    now_minutes = current_time.hour * 60 + current_time.minute
+    today_weekday_name = ukr_weekdays.get(today_date.weekday(), '')
+    today_date_str = today_date.strftime('%d.%m.%Y')
+    today_time_str = current_time.strftime('%H:%M')
+
+    # Навчальні роки, семестри та автокопіювання розкладу при завершенні семестру
+    if teacher:
+        ensure_teacher_semester_rollover(teacher, ref_date=today_date)
+
+    academic_years = list(AcademicYear.objects.prefetch_related('semesters').order_by('-start_date', '-id'))
+    sem_param = (request.GET.get('semester') or '').strip()
+    year_param = (request.GET.get('academic_year') or '').strip()
+
+    selected_semester = None
+    if sem_param.isdigit():
+        selected_semester = Semester.objects.select_related('academic_year').filter(pk=int(sem_param)).first()
+
+    selected_academic_year = None
+    if selected_semester:
+        selected_academic_year = selected_semester.academic_year
+    elif year_param.isdigit():
+        selected_academic_year = AcademicYear.objects.prefetch_related('semesters').filter(pk=int(year_param)).first()
+        if selected_academic_year:
+            yr_sems = list(selected_academic_year.semesters.order_by('number', 'start_date', 'id'))
+            selected_semester = next((s for s in yr_sems if s.start_date <= today_date <= s.end_date), None) or (yr_sems[0] if yr_sems else None)
+    else:
+        selected_semester = get_current_or_target_semester(today_date)
+        if selected_semester:
+            selected_academic_year = selected_semester.academic_year
+        elif academic_years:
+            selected_academic_year = next((y for y in academic_years if y.is_active), None) or academic_years[0]
+
+    # Підраховуємо статистику для семестрів та станів перегляду
+    sem_states_map = {}
+    sem_counts_map = {}
+    if teacher:
+        for st in TeacherSemesterScheduleState.objects.filter(teacher=teacher).select_related('copied_from_semester'):
+            sem_states_map[st.semester_id] = st
+        for row in (
+            TeacherLessonSchedule.objects.filter(teacher=teacher, semester__isnull=False)
+            .values('semester_id')
+            .annotate(cnt=Count('id'))
+        ):
+            sem_counts_map[row['semester_id']] = row['cnt']
+
+    for yr in academic_years:
+        yr.period_status = yr.status_for_date(today_date)
+        yr_sems = list(yr.semesters.all())
+        for sem in yr_sems:
+            sem.period_status = sem.status_for_date(today_date)
+            sem.lessons_count = sem_counts_map.get(sem.id, 0)
+            st = sem_states_map.get(sem.id)
+            sem.needs_review = bool(st and st.needs_review)
+        yr.semesters_list = yr_sems
+
+    selected_year_semesters = []
+    if selected_academic_year:
+        matching_yr = next((y for y in academic_years if y.id == selected_academic_year.id), None)
+        selected_year_semesters = matching_yr.semesters_list if matching_yr else list(selected_academic_year.semesters.all())
+
+    selected_semester_state = sem_states_map.get(selected_semester.id) if selected_semester else None
+    selected_semester_needs_review = bool(selected_semester_state and selected_semester_state.needs_review)
+    is_selected_semester_current = (selected_semester is None) or (selected_semester.start_date <= today_date <= selected_semester.end_date)
+    force_edit_mode = (request.GET.get('mode') == 'edit')
+
+    other_semesters_with_schedules = []
+    if teacher:
+        other_sem_ids = [sid for sid, cnt in sem_counts_map.items() if cnt > 0 and (not selected_semester or sid != selected_semester.id)]
+        if other_sem_ids:
+            other_semesters_with_schedules = list(
+                Semester.objects.select_related('academic_year')
+                .filter(id__in=other_sem_ids)
+                .order_by('-academic_year__start_date', '-number', '-id')
+            )
+
     # Дані для розкладу уроків вчителя
     bell_slots = BellSchedule.objects.all().order_by('order', 'lesson_number')
     days_of_week = [
@@ -6050,7 +6211,11 @@ def teacher_students(request):
         (5, "П'ятниця"),
     ]
     # Якщо у вчителя призначено уроки на суботу або обрано суботу
-    if teacher and TeacherLessonSchedule.objects.filter(teacher=teacher, day_of_week=6).exists():
+    active_schedule_qs = (
+        TeacherLessonSchedule.objects.filter(teacher=teacher, semester=selected_semester)
+        if teacher else TeacherLessonSchedule.objects.none()
+    )
+    if teacher and active_schedule_qs.filter(day_of_week=6).exists():
         days_of_week.append((6, 'Субота'))
 
     teacher_classes = []
@@ -6065,25 +6230,16 @@ def teacher_students(request):
     else:
         teacher_subjects = list(Subject.objects.all().order_by('name'))
 
-    now_dt = timezone.localtime(timezone.now())
-    today_date = now_dt.date()
-    today_weekday = today_date.weekday() + 1  # 1=Понеділок .. 7=Неділя
-    current_time = now_dt.time()
-    now_minutes = current_time.hour * 60 + current_time.minute
-    today_weekday_name = ukr_weekdays.get(today_date.weekday(), '')
-    today_date_str = today_date.strftime('%d.%m.%Y')
-    today_time_str = current_time.strftime('%H:%M')
-
     schedule_rows = []
     total_scheduled_lessons = 0
     if teacher:
-        schedules = TeacherLessonSchedule.objects.filter(teacher=teacher).select_related('bell_slot', 'class_group', 'subject')
+        schedules = active_schedule_qs.select_related('bell_slot', 'class_group', 'subject')
         total_scheduled_lessons = schedules.count()
         schedule_map = {(s.day_of_week, s.bell_slot_id): s for s in schedules}
         for slot in bell_slots:
             s_min = slot.start_time.hour * 60 + slot.start_time.minute
             e_min = slot.end_time.hour * 60 + slot.end_time.minute
-            is_current_slot = (s_min <= now_minutes < e_min)
+            is_current_slot = (s_min <= now_minutes < e_min) and is_selected_semester_current
 
             row_days = []
             for day_num, day_name in days_of_week:
@@ -6213,6 +6369,19 @@ def teacher_students(request):
         'today_weekday_name': today_weekday_name,
         'today_date_str': today_date_str,
         'today_time_str': today_time_str,
+        'today_date_iso': today_date.isoformat(),
+        'academic_years': academic_years,
+        'selected_academic_year': selected_academic_year,
+        'selected_year_semesters': selected_year_semesters,
+        'selected_semester': selected_semester,
+        'selected_semester_state': selected_semester_state,
+        'selected_semester_needs_review': selected_semester_needs_review,
+        'is_selected_semester_current': is_selected_semester_current,
+        'other_semesters_with_schedules': other_semesters_with_schedules,
+        'force_edit_mode': force_edit_mode,
+        'default_year_start': f"{today_date.year if today_date.month >= 8 else today_date.year - 1}-09-01",
+        'default_year_end': f"{(today_date.year + 1) if today_date.month >= 8 else today_date.year}-05-31",
+        'default_year_name': f"{today_date.year if today_date.month >= 8 else today_date.year - 1}–{(today_date.year + 1) if today_date.month >= 8 else today_date.year}",
     })
 
 
@@ -8038,6 +8207,14 @@ def teacher_settings_view(request):
             messages.success(request, "Відновлено стандартний розклад дзвінків (1–8 уроки)! 🔔")
             return redirect(f"{reverse('teacher_settings')}?tab=environment")
 
+        # ── 2.3. НАВЧАЛЬНІ РОКИ ТА СЕМЕСТРИ ──────────────────────────────────
+        elif action in (
+            'create_academic_year', 'update_academic_year', 'delete_academic_year',
+            'create_semester', 'update_semester', 'delete_semester'
+        ):
+            handle_academic_period_post(request, teacher=teacher, school=school)
+            return redirect(f"{reverse('teacher_settings')}?tab=environment#academic-years-section")
+
         # ── 3. ДІЇ ШТУЧНОГО ІНТЕЛЕКТУ ТА ПРІОРИТЕТІВ МОДЕЛЕЙ ─────────────────
         elif action in ('save_ai_connection', 'delete_ai_connection'):
             from .ai_connections import save_connection
@@ -8612,6 +8789,9 @@ def teacher_settings_view(request):
         'is_superuser': request.user.is_superuser,
         'is_superadmin_mode': request.session.get('superadmin_mode', False),
         'bell_schedules': BellSchedule.objects.all().order_by('lesson_number'),
+        'academic_years': list(AcademicYear.objects.prefetch_related('semesters').order_by('-start_date', '-id')),
+        'active_academic_year': AcademicYear.objects.filter(is_active=True).first() or AcademicYear.objects.order_by('-start_date').first(),
+        'current_semester': get_current_or_target_semester(),
         'env_stats': env_stats,
         'ai_settings': ai_settings,
         'ai_providers': [(group['provider'], group['title']) for group in PROVIDER_CATALOG],
@@ -9232,8 +9412,10 @@ def api_teacher_schedules(request):
     для динамічного відображення прив'язки до розкладу для кожного класу.
     """
     teacher = request.user.teacher_profile
-    schedules = TeacherLessonSchedule.objects.filter(
-        teacher=teacher
+    sem_id = request.GET.get('semester_id', '').strip()
+    sem = Semester.objects.filter(pk=int(sem_id)).first() if sem_id.isdigit() else None
+    schedules = get_schedules_queryset_for_teacher(
+        teacher, semester=sem
     ).select_related('bell_slot', 'class_group').order_by('class_group__grade', 'class_group__letter', 'day_of_week', 'bell_slot__lesson_number')
 
     day_names = {1: 'Понеділок', 2: 'Вівторок', 3: 'Середа', 4: 'Четвер', 5: "П'ятниця", 6: 'Субота', 7: 'Неділя'}
@@ -9634,8 +9816,9 @@ def api_next_lesson_slot(request):
 
     now = timezone.localtime(timezone.now())
     today = now.date()
-    schedules = list(TeacherLessonSchedule.objects.filter(
-        teacher=teacher,
+    schedules = list(get_schedules_queryset_for_teacher(
+        teacher, ref_date=today
+    ).filter(
         class_group_id=class_id
     ).select_related('bell_slot').order_by('day_of_week', 'bell_slot__lesson_number'))
 
@@ -9809,7 +9992,7 @@ def api_today_schedule(request):
 
     teacher_schedule_map = {}
     if teacher:
-        for sch in TeacherLessonSchedule.objects.filter(teacher=teacher, day_of_week=today_weekday).select_related('bell_slot', 'class_group', 'subject'):
+        for sch in get_schedules_queryset_for_teacher(teacher, ref_date=today_date).filter(day_of_week=today_weekday).select_related('bell_slot', 'class_group', 'subject'):
             teacher_schedule_map[sch.bell_slot_id] = sch
 
     active_status = 'free'

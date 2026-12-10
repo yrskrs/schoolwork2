@@ -1610,9 +1610,13 @@ def _get_teacher_live_lesson_status(teacher, now_dt=None):
     Повертає словник зі статусом, назвою уроку, залишковим часом тощо.
     """
     from django.utils import timezone
-    from .models import TeacherLessonSchedule
+    from .academic_periods import get_schedules_queryset_for_teacher
 
-    if not teacher or not teacher.lesson_schedules.exists():
+    now = now_dt or timezone.localtime(timezone.now())
+    today_date = now.date()
+    schedules_qs = get_schedules_queryset_for_teacher(teacher, ref_date=today_date)
+
+    if not teacher or not schedules_qs.exists():
         return {
             'has_schedule': False,
             'status_type': 'no_schedule',
@@ -1625,15 +1629,13 @@ def _get_teacher_live_lesson_status(teacher, now_dt=None):
             'remaining_minutes': 0,
         }
 
-    now = now_dt or timezone.localtime(timezone.now())
-    today_date = now.date()
     today_weekday = today_date.weekday() + 1  # 1=Понеділок ... 7=Неділя
     current_time = now.time()
     now_minutes = current_time.hour * 60 + current_time.minute
 
     # Уроки вчителя на сьогодні
     today_lessons = list(
-        TeacherLessonSchedule.objects.filter(teacher=teacher, day_of_week=today_weekday)
+        schedules_qs.filter(day_of_week=today_weekday)
         .select_related('bell_slot', 'class_group', 'subject')
         .order_by('bell_slot__lesson_number')
     )
@@ -1649,15 +1651,12 @@ def _get_teacher_live_lesson_status(teacher, now_dt=None):
     }
 
     if not today_lessons:
-        future_lessons = TeacherLessonSchedule.objects.filter(
-            teacher=teacher,
+        future_lessons = schedules_qs.filter(
             day_of_week__gt=today_weekday
         ).select_related('bell_slot', 'class_group', 'subject').order_by('day_of_week', 'bell_slot__lesson_number')
         next_les = future_lessons.first()
         if not next_les:
-            next_les = TeacherLessonSchedule.objects.filter(
-                teacher=teacher
-            ).select_related('bell_slot', 'class_group', 'subject').order_by('day_of_week', 'bell_slot__lesson_number').first()
+            next_les = schedules_qs.select_related('bell_slot', 'class_group', 'subject').order_by('day_of_week', 'bell_slot__lesson_number').first()
 
         next_info = ""
         if next_les:
@@ -1783,7 +1782,8 @@ def get_teacher_upcoming_notifications(teacher, now_dt=None):
     """
     from django.utils import timezone
     from django.urls import reverse
-    from .models import TeacherLessonSchedule, Assignment, Submission
+    from .models import Assignment, Submission
+    from .academic_periods import get_schedules_queryset_for_teacher, get_teacher_pending_schedule_review
 
     notifications = []
     if not teacher:
@@ -1794,9 +1794,29 @@ def get_teacher_upcoming_notifications(teacher, now_dt=None):
     today_weekday = today.weekday() + 1
     now_min = now.time().hour * 60 + now.time().minute
 
+    pending_review = get_teacher_pending_schedule_review(teacher, ref_date=today)
+    if pending_review:
+        sem = pending_review.semester
+        src_name = (
+            pending_review.copied_from_semester.name
+            if pending_review.copied_from_semester
+            else 'попереднього семестру'
+        )
+        notifications.append({
+            'id': f"semester_review_{sem.id}",
+            'type': 'semester_schedule_review',
+            'icon': '🔄',
+            'title': f"Новий семестр: {sem.name}",
+            'message': f"Семестр «{src_name}» завершився. Розклад автоматично скопійовано у «{sem.name}» — перегляньте його для редагування.",
+            'action_url': f"{reverse('teacher_students')}?tab=schedule&semester={sem.id}&mode=edit",
+            'action_label': '✏️ Переглянути розклад',
+            'badge': 'Новий семестр',
+            'badge_class': 'badge-warning',
+            'time_str': f"{sem.start_date.strftime('%d.%m')}–{sem.end_date.strftime('%d.%m')}",
+        })
+
     # 1. Перевіряємо уроки на сьогодні
-    today_lessons = TeacherLessonSchedule.objects.filter(
-        teacher=teacher,
+    today_lessons = get_schedules_queryset_for_teacher(teacher, ref_date=today).filter(
         day_of_week=today_weekday
     ).select_related('bell_slot', 'class_group', 'subject').order_by('bell_slot__lesson_number')
 

@@ -951,7 +951,7 @@ body .page-wrapper {
                                     проведених уроків
                                 </span>
                                 <span class="badge" style="font-size:12px;padding:2px 8px;border-radius:10px;background:{% if teacher_conducted_lessons.is_manual %}rgba(var(--warn-rgb),0.15);color:var(--color-warning);border:1px solid rgba(var(--warn-rgb),0.3);{% else %}rgba(var(--ok-rgb),0.15);color:var(--color-success);border:1px solid rgba(var(--ok-rgb),0.3);{% endif %};">
-                                    {% if teacher_conducted_lessons.is_manual %}✏️ Встановлено вручну{% else %}🤖 Розраховано системою (з 1 вересня){% endif %}
+                                    {% if teacher_conducted_lessons.is_manual %}✏️ Встановлено вручну{% else %}🤖 Розраховано системою ({{ teacher_conducted_lessons.period_label|default:"з 1 вересня" }}){% endif %}
                                 </span>
                             </div>
                         </div>
@@ -959,6 +959,126 @@ body .page-wrapper {
 
 
                 </div>
+
+                <!-- 1.5. Панель навчальних років та семестрів -->
+                <div id="academic-periods-panel" style="background:var(--color-bg-secondary);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:16px 18px;margin-bottom:18px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:{% if academic_years %}12px{% else %}0{% endif %};">
+                        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                            <span style="font-size:15px;font-weight:800;color:var(--color-text-primary);">🗓️ Навчальний рік та семестри</span>
+                            {% if selected_academic_year %}
+                            <span class="badge" style="background:rgba(var(--accent-rgb),0.12);color:var(--color-primary);font-size:12px;font-weight:700;padding:3px 10px;border-radius:12px;">
+                                {{ selected_academic_year.name }} ({{ selected_academic_year.start_date|date:"d.m.Y" }} – {{ selected_academic_year.end_date|date:"d.m.Y" }})
+                            </span>
+                            {% endif %}
+                        </div>
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                            <button type="button" class="btn btn-primary btn-sm" onclick="openCreateAcademicYearModal()" style="font-weight:700;">
+                                ➕ Навчальний рік
+                            </button>
+                            {% if selected_academic_year %}
+                            <button type="button" class="btn btn-secondary btn-sm"
+                                    onclick="openEditAcademicYearModal('{{ selected_academic_year.id }}', '{{ selected_academic_year.name|escapejs }}', '{{ selected_academic_year.start_date|date:'Y-m-d' }}', '{{ selected_academic_year.end_date|date:'Y-m-d' }}', {{ selected_academic_year.is_active|yesno:'true,false' }})"
+                                    style="font-weight:700;">
+                                ✏️ Редагувати рік
+                            </button>
+                            <button type="button" class="btn btn-secondary btn-sm"
+                                    onclick="openCreateSemesterModal('{{ selected_academic_year.id }}', '{{ selected_academic_year.start_date|date:'Y-m-d' }}', '{{ selected_academic_year.end_date|date:'Y-m-d' }}')"
+                                    style="font-weight:700;">
+                                ➕ Додати семестр
+                            </button>
+                            {% endif %}
+                        </div>
+                    </div>
+
+                    {% if not academic_years %}
+                    <div style="margin-top:12px;padding:12px 14px;background:var(--color-surface);border:1px dashed var(--color-border);border-radius:var(--radius-sm);font-size:13px;color:var(--color-text-secondary);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+                        <span>Створіть навчальний рік та вкажіть семестри з датами навчання — тоді розклад вестиметься окремо для кожного семестру й автоматично копіюватиметься після завершення семестру.</span>
+                    </div>
+                    {% else %}
+                    {% if academic_years|length > 1 %}
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+                        <span style="font-size:12px;font-weight:700;color:var(--color-text-muted);">Навчальні роки:</span>
+                        {% for yr in academic_years %}
+                        <a href="{% url 'teacher_students' %}?tab=schedule&academic_year={{ yr.id }}"
+                           class="btn btn-sm {% if selected_academic_year and yr.id == selected_academic_year.id %}btn-primary{% else %}btn-secondary{% endif %}"
+                           style="font-size:12px;font-weight:700;padding:4px 10px;">
+                            {{ yr.name }}{% if yr.is_active %} ★{% endif %}
+                        </a>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
+
+                    {% if selected_year_semesters %}
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        {% for sem in selected_year_semesters %}
+                        <div style="display:inline-flex;align-items:center;gap:4px;">
+                            <a href="{% url 'teacher_students' %}?tab=schedule&semester={{ sem.id }}"
+                               class="btn btn-sm {% if selected_semester and sem.id == selected_semester.id %}btn-primary{% else %}btn-secondary{% endif %}"
+                               style="font-weight:700;display:inline-flex;align-items:center;gap:6px;padding:6px 12px;">
+                                <span>{{ sem.name }}</span>
+                                <span style="font-size:11.5px;opacity:0.88;">({{ sem.start_date|date:"d.m" }}–{{ sem.end_date|date:"d.m" }})</span>
+                                <span style="font-size:11px;padding:1px 6px;border-radius:10px;background:rgba(255,255,255,0.2);">
+                                    {{ sem.lessons_count }} ур.
+                                </span>
+                                {% if sem.period_status == 'current' %}
+                                <span title="Поточний семестр">🟢</span>
+                                {% elif sem.period_status == 'upcoming' %}
+                                <span title="Наступний семестр">⏳</span>
+                                {% else %}
+                                <span title="Завершений семестр">✅</span>
+                                {% endif %}
+                                {% if sem.needs_review %}
+                                <span class="badge" style="background:var(--fill-warning);color:#111;font-size:10.5px;padding:1px 6px;border-radius:8px;font-weight:800;">Переглянути</span>
+                                {% endif %}
+                            </a>
+                            {% if selected_semester and sem.id == selected_semester.id %}
+                            <button type="button" class="btn btn-secondary btn-sm" style="padding:5px 8px;font-size:12px;"
+                                    title="Редагувати період семестру"
+                                    onclick="openEditSemesterModal('{{ sem.id }}', '{{ sem.academic_year_id }}', '{{ sem.name|escapejs }}', '{{ sem.number }}', '{{ sem.start_date|date:'Y-m-d' }}', '{{ sem.end_date|date:'Y-m-d' }}')">
+                                ✏️
+                            </button>
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <div style="padding:10px 14px;background:var(--color-surface);border:1px dashed var(--color-border);border-radius:var(--radius-sm);font-size:13px;color:var(--color-text-secondary);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                        <span>У навчальному році «{{ selected_academic_year.name }}» ще не створено семестрів. Додайте семестри, щоб розподіляти розклад по періодах.</span>
+                        <button type="button" class="btn btn-primary btn-sm"
+                                onclick="openCreateSemesterModal('{{ selected_academic_year.id }}', '{{ selected_academic_year.start_date|date:'Y-m-d' }}', '{{ selected_academic_year.end_date|date:'Y-m-d' }}')">
+                            ➕ Додати семестр
+                        </button>
+                    </div>
+                    {% endif %}
+                    {% endif %}
+                </div>
+
+                {% if selected_semester_needs_review and selected_semester %}
+                <!-- Банер пропозиції переглянути та відредагувати автоматично скопійований розклад -->
+                <div id="semester-review-banner" style="background:rgba(var(--warn-rgb),0.12);border:1px solid rgba(var(--warn-rgb),0.4);border-left:5px solid var(--warn);border-radius:var(--radius-md);padding:14px 18px;margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
+                    <div style="flex:1;min-width:240px;">
+                        <div style="font-weight:800;font-size:14.5px;color:var(--color-text-primary);margin-bottom:4px;">
+                            🔄 Розклад автоматично скопійовано у «{{ selected_semester.name }}»
+                        </div>
+                        <div style="font-size:13px;color:var(--color-text-secondary);line-height:1.45;">
+                            Попередній семестр{% if selected_semester_state.copied_from_semester %} «{{ selected_semester_state.copied_from_semester.name }}»{% endif %} завершився, тому розклад перенесено у новий семестр ({{ selected_semester.start_date|date:"d.m.Y" }} – {{ selected_semester.end_date|date:"d.m.Y" }}). Перегляньте уроки та за потреби відредагуйте.
+                        </div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <button type="button" class="btn btn-primary btn-sm" onclick="setScheduleViewMode('edit')" style="font-weight:700;">
+                            ✏️ Переглянути та редагувати
+                        </button>
+                        <form method="POST" action="{% url 'teacher_students' %}?tab=schedule&semester={{ selected_semester.id }}" style="margin:0;">
+                            {% csrf_token %}
+                            <input type="hidden" name="action" value="confirm_semester_schedule_review">
+                            <input type="hidden" name="semester_id" value="{{ selected_semester.id }}">
+                            <button type="submit" class="btn btn-secondary btn-sm" style="font-weight:700;">
+                                ✅ Підтвердити без змін
+                            </button>
+                        </form>
+                    </div>
+                </div>
+                {% endif %}
 
                 <!-- 2. Шапка розкладу та перемикач режимів (Перегляд vs Редагування) -->
                 <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:16px;margin-bottom:18px;">
@@ -1146,9 +1266,31 @@ body .page-wrapper {
                 <!-- 3.2. РЕЖИМ РЕДАГУВАННЯ (EDIT MODE) — ФОРМА ВИБОРУ КЛАСІВ     -->
                 <!-- ═════════════════════════════════════════════════════════════ -->
                 <div id="schedule-edit-mode-container" style="display:none;">
-                    <form id="schedule-form" method="POST" action="{% url 'teacher_students' %}?tab=schedule">
+                    {% if selected_semester and other_semesters_with_schedules %}
+                    <div style="background:var(--color-bg-secondary);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:10px 14px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+                        <span style="font-size:12.5px;font-weight:700;color:var(--color-text-secondary);">
+                            📋 Швидке заповнення для «{{ selected_semester.name }}»: можна скопіювати розклад з іншого семестру
+                        </span>
+                        <form method="POST" action="{% url 'teacher_students' %}?tab=schedule&semester={{ selected_semester.id }}" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0;">
+                            {% csrf_token %}
+                            <input type="hidden" name="action" value="copy_semester_schedule">
+                            <input type="hidden" name="target_semester_id" value="{{ selected_semester.id }}">
+                            <select name="source_semester_id" class="form-select" style="font-size:12.5px;padding:4px 8px;min-width:200px;">
+                                {% for src_sem in other_semesters_with_schedules %}
+                                <option value="{{ src_sem.id }}">{{ src_sem.academic_year.name }} • {{ src_sem.name }} ({{ src_sem.start_date|date:"d.m" }}–{{ src_sem.end_date|date:"d.m" }})</option>
+                                {% endfor %}
+                            </select>
+                            <button type="submit" class="btn btn-secondary btn-sm" style="font-weight:700;" onclick="return confirm('Скопіювати розклад із вибраного семестру до «{{ selected_semester.name|escapejs }}»? Поточні уроки цього семестру будуть замінені.')">
+                                📋 Скопіювати
+                            </button>
+                        </form>
+                    </div>
+                    {% endif %}
+
+                    <form id="schedule-form" method="POST" action="{% url 'teacher_students' %}?tab=schedule{% if selected_semester %}&semester={{ selected_semester.id }}{% endif %}">
                         {% csrf_token %}
                         <input type="hidden" name="action" value="save_teacher_schedule">
+                        <input type="hidden" name="semester_id" value="{{ selected_semester.id|default:'' }}">
 
                         <div class="table-responsive platform-matrix-region" tabindex="0" role="region" aria-label="Редагування розкладу" style="overflow-x:auto;border-radius:var(--radius-md);border:1px solid var(--color-border);">
                             <table class="student-table platform-matrix-table schedule-matrix" data-table-layout="matrix" style="width:100%;min-width:780px;">
@@ -1262,9 +1404,10 @@ body .page-wrapper {
                 </div>
 
                 <!-- Прихована форма для очищення розкладу -->
-                <form id="clear-schedule-form" method="POST" action="{% url 'teacher_students' %}?tab=schedule" style="display:none;">
+                <form id="clear-schedule-form" method="POST" action="{% url 'teacher_students' %}?tab=schedule{% if selected_semester %}&semester={{ selected_semester.id }}{% endif %}" style="display:none;">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="clear_teacher_schedule">
+                    <input type="hidden" name="semester_id" value="{{ selected_semester.id|default:'' }}">
                 </form>
 
                 {% endif %}
@@ -1273,6 +1416,127 @@ body .page-wrapper {
             <!-- ── Кінець вкладки розкладу ────────────────────────────────────── -->
             {% endif %}
 
+        </div>
+    </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- МОДАЛЬНЕ ВІКНО: НАВЧАЛЬНИЙ РІК (СТВОРЕННЯ / РЕДАГУВАННЯ)                   -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<div id="academic-year-modal" class="custom-modal-backdrop" onclick="if(event.target===this)closeModal('academic-year-modal');">
+    <div class="custom-modal-box">
+        <div class="custom-modal-header">
+            <h3 class="custom-modal-title" id="ay-modal-title">🎓 Новий навчальний рік</h3>
+            <button type="button" class="custom-modal-close" onclick="closeModal('academic-year-modal')">✕</button>
+        </div>
+        <div class="custom-modal-body">
+            <form method="POST" action="{% url 'teacher_students' %}?tab=schedule" id="academic-year-form">
+                {% csrf_token %}
+                <input type="hidden" name="action" id="ay_action" value="create_academic_year">
+                <input type="hidden" name="academic_year_id" id="ay_id" value="">
+
+                <div class="form-group" style="margin-bottom:14px;">
+                    <label class="form-label" style="font-weight:700;font-size:13px;">Назва навчального року <span style="color:var(--color-danger)">*</span></label>
+                    <input type="text" name="name" id="ay_name" class="form-input" placeholder="Наприклад: 2026–2027" required>
+                </div>
+
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
+                    <div class="form-group" style="margin:0;">
+                        <label class="form-label" style="font-weight:700;font-size:13px;">Початок року <span style="color:var(--color-danger)">*</span></label>
+                        <input type="date" name="start_date" id="ay_start_date" class="form-input" required>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label class="form-label" style="font-weight:700;font-size:13px;">Кінець року <span style="color:var(--color-danger)">*</span></label>
+                        <input type="date" name="end_date" id="ay_end_date" class="form-input" required>
+                    </div>
+                </div>
+
+                <div class="form-group" style="margin-bottom:12px;">
+                    <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;">
+                        <input type="checkbox" name="is_active" id="ay_is_active" value="1" checked>
+                        <span>Зробити поточним активним навчальним роком</span>
+                    </label>
+                </div>
+
+                <div class="form-group" id="ay_auto_semesters_wrap" style="margin-bottom:16px;padding:10px 12px;background:var(--color-bg-secondary);border-radius:var(--radius-sm);border:1px solid var(--color-border);">
+                    <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer;margin:0;">
+                        <input type="checkbox" name="auto_create_semesters" id="ay_auto_semesters" value="1">
+                        <span>Одразу створити типові I та II семестри (періоди можна змінити пізніше)</span>
+                    </label>
+                </div>
+
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <button type="button" id="ay_delete_btn" class="btn btn-secondary btn-sm" style="display:none;color:var(--color-danger);" onclick="confirmDeleteAcademicYear()">
+                        🗑️ Видалити рік
+                    </button>
+                    <div style="display:flex;gap:8px;margin-left:auto;">
+                        <button type="button" class="btn btn-secondary" onclick="closeModal('academic-year-modal')">Скасувати</button>
+                        <button type="submit" class="btn btn-primary" style="font-weight:700;">💾 Зберегти</button>
+                    </div>
+                </div>
+            </form>
+            <form method="POST" action="{% url 'teacher_students' %}?tab=schedule" id="delete-academic-year-form" style="display:none;">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="delete_academic_year">
+                <input type="hidden" name="academic_year_id" id="delete_ay_id" value="">
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<!-- МОДАЛЬНЕ ВІКНО: СЕМЕСТР (СТВОРЕННЯ / РЕДАГУВАННЯ)                           -->
+<!-- ═══════════════════════════════════════════════════════════════════════════ -->
+<div id="semester-modal" class="custom-modal-backdrop" onclick="if(event.target===this)closeModal('semester-modal');">
+    <div class="custom-modal-box">
+        <div class="custom-modal-header">
+            <h3 class="custom-modal-title" id="sem-modal-title">📅 Новий семестр</h3>
+            <button type="button" class="custom-modal-close" onclick="closeModal('semester-modal')">✕</button>
+        </div>
+        <div class="custom-modal-body">
+            <form method="POST" action="{% url 'teacher_students' %}?tab=schedule" id="semester-form">
+                {% csrf_token %}
+                <input type="hidden" name="action" id="sem_action" value="create_semester">
+                <input type="hidden" name="semester_id" id="sem_id" value="">
+                <input type="hidden" name="academic_year_id" id="sem_year_id" value="{{ selected_academic_year.id|default:'' }}">
+
+                <div style="display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:14px;">
+                    <div class="form-group" style="margin:0;">
+                        <label class="form-label" style="font-weight:700;font-size:13px;">Назва семестру <span style="color:var(--color-danger)">*</span></label>
+                        <input type="text" name="name" id="sem_name" class="form-input" placeholder="Наприклад: I семестр" required>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label class="form-label" style="font-weight:700;font-size:13px;">Номер</label>
+                        <input type="number" name="number" id="sem_number" class="form-input" min="1" max="10" value="1">
+                    </div>
+                </div>
+
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
+                    <div class="form-group" style="margin:0;">
+                        <label class="form-label" style="font-weight:700;font-size:13px;">Початок семестру <span style="color:var(--color-danger)">*</span></label>
+                        <input type="date" name="start_date" id="sem_start_date" class="form-input" required>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label class="form-label" style="font-weight:700;font-size:13px;">Кінець семестру <span style="color:var(--color-danger)">*</span></label>
+                        <input type="date" name="end_date" id="sem_end_date" class="form-input" required>
+                    </div>
+                </div>
+
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <button type="button" id="sem_delete_btn" class="btn btn-secondary btn-sm" style="display:none;color:var(--color-danger);" onclick="confirmDeleteSemester()">
+                        🗑️ Видалити семестр
+                    </button>
+                    <div style="display:flex;gap:8px;margin-left:auto;">
+                        <button type="button" class="btn btn-secondary" onclick="closeModal('semester-modal')">Скасувати</button>
+                        <button type="submit" class="btn btn-primary" style="font-weight:700;">💾 Зберегти</button>
+                    </div>
+                </div>
+            </form>
+            <form method="POST" action="{% url 'teacher_students' %}?tab=schedule" id="delete-semester-form" style="display:none;">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="delete_semester">
+                <input type="hidden" name="semester_id" id="delete_sem_id" value="">
+            </form>
         </div>
     </div>
 </div>
@@ -1590,8 +1854,78 @@ document.addEventListener('keydown', function(e) {
         closeModal('edit-student-modal');
         closeModal('merge-student-modal');
         closeModal('import-modal');
+        closeModal('academic-year-modal');
+        closeModal('semester-modal');
     }
 });
+
+function openCreateAcademicYearModal() {
+    document.getElementById('ay-modal-title').textContent = '🎓 Новий навчальний рік';
+    document.getElementById('ay_action').value = 'create_academic_year';
+    document.getElementById('ay_id').value = '';
+    document.getElementById('ay_name').value = '{{ default_year_name|escapejs }}';
+    document.getElementById('ay_start_date').value = '{{ default_year_start|escapejs }}';
+    document.getElementById('ay_end_date').value = '{{ default_year_end|escapejs }}';
+    document.getElementById('ay_is_active').checked = true;
+    document.getElementById('ay_auto_semesters_wrap').style.display = 'block';
+    document.getElementById('ay_auto_semesters').checked = false;
+    document.getElementById('ay_delete_btn').style.display = 'none';
+    openModal('academic-year-modal');
+}
+
+function openEditAcademicYearModal(id, name, startDate, endDate, isActive) {
+    document.getElementById('ay-modal-title').textContent = '✏️ Редагувати навчальний рік';
+    document.getElementById('ay_action').value = 'update_academic_year';
+    document.getElementById('ay_id').value = id;
+    document.getElementById('delete_ay_id').value = id;
+    document.getElementById('ay_name').value = name || '';
+    document.getElementById('ay_start_date').value = startDate || '';
+    document.getElementById('ay_end_date').value = endDate || '';
+    document.getElementById('ay_is_active').checked = Boolean(isActive);
+    document.getElementById('ay_auto_semesters_wrap').style.display = 'none';
+    document.getElementById('ay_delete_btn').style.display = 'inline-flex';
+    openModal('academic-year-modal');
+}
+
+function confirmDeleteAcademicYear() {
+    if (confirm('Видалити цей навчальний рік разом з усіма його семестрами та розкладами?')) {
+        document.getElementById('delete-academic-year-form').submit();
+    }
+}
+
+function openCreateSemesterModal(yearId, yearStart, yearEnd) {
+    document.getElementById('sem-modal-title').textContent = '📅 Новий семестр';
+    document.getElementById('sem_action').value = 'create_semester';
+    document.getElementById('sem_id').value = '';
+    document.getElementById('sem_year_id').value = yearId || '';
+    var nextNum = {{ selected_year_semesters|length|default:0 }} + 1;
+    document.getElementById('sem_number').value = nextNum;
+    document.getElementById('sem_name').value = (nextNum === 1 ? 'I семестр' : (nextNum === 2 ? 'II семестр' : nextNum + ' семестр'));
+    document.getElementById('sem_start_date').value = yearStart || '';
+    document.getElementById('sem_end_date').value = yearEnd || '';
+    document.getElementById('sem_delete_btn').style.display = 'none';
+    openModal('semester-modal');
+}
+
+function openEditSemesterModal(id, yearId, name, number, startDate, endDate) {
+    document.getElementById('sem-modal-title').textContent = '✏️ Редагувати семестр';
+    document.getElementById('sem_action').value = 'update_semester';
+    document.getElementById('sem_id').value = id;
+    document.getElementById('delete_sem_id').value = id;
+    document.getElementById('sem_year_id').value = yearId || '';
+    document.getElementById('sem_name').value = name || '';
+    document.getElementById('sem_number').value = number || 1;
+    document.getElementById('sem_start_date').value = startDate || '';
+    document.getElementById('sem_end_date').value = endDate || '';
+    document.getElementById('sem_delete_btn').style.display = 'inline-flex';
+    openModal('semester-modal');
+}
+
+function confirmDeleteSemester() {
+    if (confirm('Видалити цей семестр разом із його розкладом?')) {
+        document.getElementById('delete-semester-form').submit();
+    }
+}
 
 function onScheduleCellChange(selectEl) {
     var td = selectEl.closest('.schedule-cell-td');
@@ -1660,11 +1994,12 @@ function setScheduleViewMode(mode) {
 }
 
 document.addEventListener('DOMContentLoaded', function() {
+    var forceEditMode = {% if force_edit_mode %}true{% else %}false{% endif %};
     try {
-        var savedMode = localStorage.getItem('teacher_schedule_view_mode') || 'view';
+        var savedMode = forceEditMode ? 'edit' : (localStorage.getItem('teacher_schedule_view_mode') || 'view');
         setScheduleViewMode(savedMode);
     } catch(e) {
-        setScheduleViewMode('view');
+        setScheduleViewMode(forceEditMode ? 'edit' : 'view');
     }
 
     // Живий годинник розкладу

@@ -254,8 +254,10 @@ class Teacher(models.Model):
     def get_most_taught_subject(self):
         """Повертає предмет, який вчитель викладає найбільше (за розкладом уроків або створеними завданнями)."""
         from django.db.models import Count
+        from .academic_periods import get_schedules_queryset_for_teacher
+        active_schedules = get_schedules_queryset_for_teacher(self)
         sch_subj = (
-            self.lesson_schedules.filter(subject__isnull=False)
+            active_schedules.filter(subject__isnull=False)
             .values('subject')
             .annotate(cnt=Count('id'))
             .order_by('-cnt')
@@ -295,10 +297,18 @@ class Teacher(models.Model):
         now_minutes = now.time().hour * 60 + now.time().minute
 
         if not semester_start_date:
-            if today.month >= 9:
-                semester_start_date = datetime.date(today.year, 9, 1)
+            from .academic_periods import get_active_semester_for_date, get_active_academic_year_for_date
+            active_sem = get_active_semester_for_date(today)
+            if active_sem:
+                semester_start_date = active_sem.start_date
             else:
-                semester_start_date = datetime.date(today.year - 1, 9, 1)
+                active_year = get_active_academic_year_for_date(today)
+                if active_year:
+                    semester_start_date = active_year.start_date
+                elif today.month >= 9:
+                    semester_start_date = datetime.date(today.year, 9, 1)
+                else:
+                    semester_start_date = datetime.date(today.year - 1, 9, 1)
 
         if semester_start_date > today:
             semester_start_date = today
@@ -348,8 +358,22 @@ class Teacher(models.Model):
         count: актуальне число (ручне або авто),
         is_manual: чи число змінене вчителем вручну,
         calculated_count: системно розраховане число,
-        manual_count: ручне число (якщо встановлено).
+        manual_count: ручне число (якщо встановлено),
+        period_label: підпис періоду розрахунку.
         """
+        from django.utils import timezone
+        from .academic_periods import get_active_semester_for_date, get_active_academic_year_for_date
+        today = timezone.localtime(timezone.now()).date()
+        active_sem = get_active_semester_for_date(today)
+        if active_sem:
+            period_label = f"з {active_sem.start_date.strftime('%d.%m.%Y')} • {active_sem.name}"
+        else:
+            active_year = get_active_academic_year_for_date(today)
+            if active_year:
+                period_label = f"з {active_year.start_date.strftime('%d.%m.%Y')} • {active_year.name}"
+            else:
+                period_label = "з 1 вересня"
+
         calc = self.get_calculated_conducted_lessons()
         if self.conducted_lessons_manual_count is not None:
             return {
@@ -357,12 +381,14 @@ class Teacher(models.Model):
                 'is_manual': True,
                 'calculated_count': calc,
                 'manual_count': self.conducted_lessons_manual_count,
+                'period_label': period_label,
             }
         return {
             'count': calc,
             'is_manual': False,
             'calculated_count': calc,
             'manual_count': None,
+            'period_label': period_label,
         }
 
     @property
@@ -539,10 +565,148 @@ class BellSchedule(models.Model):
             )
 
 
+# ─── Навчальний рік та семестри ───────────────────────────────────────────────
+class AcademicYear(models.Model):
+    """Навчальний рік із заданим періодом навчання, що ділиться на семестри."""
+    school = models.ForeignKey(
+        'School',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='academic_years',
+        verbose_name='Заклад освіти'
+    )
+    name = models.CharField('Назва навчального року', max_length=100)
+    start_date = models.DateField('Початок навчального року')
+    end_date = models.DateField('Кінець навчального року')
+    is_active = models.BooleanField('Активний навчальний рік', default=True)
+    created_by = models.ForeignKey(
+        Teacher,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_academic_years',
+        verbose_name='Створив вчитель'
+    )
+    created_at = models.DateTimeField('Створено', auto_now_add=True)
+    updated_at = models.DateTimeField('Оновлено', auto_now=True)
+
+    class Meta:
+        verbose_name = 'Навчальний рік'
+        verbose_name_plural = 'Навчальні роки'
+        ordering = ['-start_date', '-id']
+
+    def __str__(self):
+        return f"{self.name} ({self.start_date.strftime('%d.%m.%Y')} – {self.end_date.strftime('%d.%m.%Y')})"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        if self.start_date and self.end_date and self.start_date > self.end_date:
+            raise ValidationError('Дата початку навчального року не може бути пізніше за дату завершення.')
+
+    def status_for_date(self, ref_date=None):
+        ref = ref_date or timezone.localdate()
+        if ref < self.start_date:
+            return 'upcoming'
+        if ref > self.end_date:
+            return 'ended'
+        return 'current'
+
+
+class Semester(models.Model):
+    """Навчальний семестр у межах навчального року."""
+    academic_year = models.ForeignKey(
+        AcademicYear,
+        on_delete=models.CASCADE,
+        related_name='semesters',
+        verbose_name='Навчальний рік'
+    )
+    name = models.CharField('Назва семестру', max_length=100)
+    number = models.PositiveSmallIntegerField('Порядковий номер', default=1)
+    start_date = models.DateField('Початок семестру')
+    end_date = models.DateField('Кінець семестру')
+    created_at = models.DateTimeField('Створено', auto_now_add=True)
+    updated_at = models.DateTimeField('Оновлено', auto_now=True)
+
+    class Meta:
+        verbose_name = 'Семестр'
+        verbose_name_plural = 'Семестри'
+        ordering = ['academic_year__start_date', 'number', 'start_date', 'id']
+
+    def __str__(self):
+        return f"{self.name} ({self.academic_year.name})"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        if self.start_date and self.end_date and self.start_date > self.end_date:
+            raise ValidationError('Дата початку семестру не може бути пізніше за дату завершення.')
+        if self.academic_year_id and self.start_date and self.end_date:
+            if self.start_date < self.academic_year.start_date or self.end_date > self.academic_year.end_date:
+                raise ValidationError(
+                    f'Період семестру має входити в межі навчального року '
+                    f'({self.academic_year.start_date.strftime("%d.%m.%Y")} – {self.academic_year.end_date.strftime("%d.%m.%Y")}).'
+                )
+            overlapping = Semester.objects.filter(
+                academic_year_id=self.academic_year_id,
+                start_date__lte=self.end_date,
+                end_date__gte=self.start_date,
+            )
+            if self.pk:
+                overlapping = overlapping.exclude(pk=self.pk)
+            if overlapping.exists():
+                conflict = overlapping.first()
+                raise ValidationError(f'Період перетинається з існуючим семестром «{conflict.name}».')
+
+    def status_for_date(self, ref_date=None):
+        ref = ref_date or timezone.localdate()
+        if ref < self.start_date:
+            return 'upcoming'
+        if ref > self.end_date:
+            return 'ended'
+        return 'current'
+
+
+class TeacherSemesterScheduleState(models.Model):
+    """
+    Відстежує автокопіювання розкладу вчителя у новий семестр та статус перегляду для редагування.
+    """
+    teacher = models.ForeignKey(
+        Teacher,
+        on_delete=models.CASCADE,
+        related_name='semester_schedule_states',
+        verbose_name='Вчитель'
+    )
+    semester = models.ForeignKey(
+        Semester,
+        on_delete=models.CASCADE,
+        related_name='teacher_schedule_states',
+        verbose_name='Семестр'
+    )
+    copied_from_semester = models.ForeignKey(
+        Semester,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='copied_to_states',
+        verbose_name='Скопійовано з семестру'
+    )
+    copied_at = models.DateTimeField('Час копіювання', null=True, blank=True)
+    needs_review = models.BooleanField('Потребує перегляду для редагування', default=False)
+    reviewed_at = models.DateTimeField('Переглянуто', null=True, blank=True)
+
+    class Meta:
+        verbose_name = 'Стан розкладу семестру'
+        verbose_name_plural = 'Стани розкладу семестрів'
+        unique_together = [('teacher', 'semester')]
+
+    def __str__(self):
+        return f"{self.teacher.full_name} • {self.semester}"
+
+
 # ─── Розклад уроків вчителя ───────────────────────────────────────────────────
 class TeacherLessonSchedule(models.Model):
     """
-    Розклад уроків вчителя по днях тижня та класах.
+    Розклад уроків вчителя по семестрах, днях тижня та класах.
     """
     DAY_MONDAY = 1
     DAY_TUESDAY = 2
@@ -565,6 +729,14 @@ class TeacherLessonSchedule(models.Model):
         on_delete=models.CASCADE,
         related_name='lesson_schedules',
         verbose_name='Вчитель'
+    )
+    semester = models.ForeignKey(
+        Semester,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='lesson_schedules',
+        verbose_name='Семестр'
     )
     day_of_week = models.PositiveSmallIntegerField(
         'День тижня',
@@ -596,7 +768,18 @@ class TeacherLessonSchedule(models.Model):
         verbose_name = 'Урок вчителя за розкладом'
         verbose_name_plural = 'Розклад уроків вчителів'
         ordering = ['day_of_week', 'bell_slot__lesson_number']
-        unique_together = [('teacher', 'day_of_week', 'bell_slot')]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['teacher', 'day_of_week', 'bell_slot'],
+                condition=models.Q(semester__isnull=True),
+                name='uniq_teacher_schedule_legacy',
+            ),
+            models.UniqueConstraint(
+                fields=['teacher', 'semester', 'day_of_week', 'bell_slot'],
+                condition=models.Q(semester__isnull=False),
+                name='uniq_teacher_schedule_semester',
+            ),
+        ]
 
     def __str__(self):
         day_name = dict(self.DAY_CHOICES).get(self.day_of_week, '')
@@ -952,13 +1135,13 @@ class Assignment(models.Model):
                 if t_date:
                     lesson_dates.append(t_date)
         elif self.teacher and self.classes.exists():
-            t_schedules = TeacherLessonSchedule.objects.filter(
-                teacher=self.teacher,
+            from .academic_periods import get_schedules_queryset_for_teacher
+            base_dt = self.published_at or self.created_at or timezone.now()
+            base_d = timezone.localtime(base_dt).date()
+            t_schedules = get_schedules_queryset_for_teacher(self.teacher, ref_date=base_d).filter(
                 class_group__in=self.classes.all()
             )
             for ts in t_schedules:
-                base_dt = self.published_at or self.created_at or timezone.now()
-                base_d = timezone.localtime(base_dt).date()
                 diff = (ts.day_of_week - (base_d.weekday() + 1)) % 7
                 lesson_dates.append(base_d + datetime.timedelta(days=diff))
 
@@ -1109,10 +1292,25 @@ class Assignment(models.Model):
         return list(self.schedule_targets.select_related('bell_slot', 'class_group').all())
 
     def _class_lesson_schedule(self, class_id):
+        from .academic_periods import get_current_or_target_semester
         teacher = self.teacher
+        base_dt = self.published_at or self.created_at or timezone.now()
+        base_d = timezone.localtime(base_dt).date()
+        target_sem = get_current_or_target_semester(base_d)
+        target_sem_id = target_sem.id if target_sem else None
         if 'lesson_schedules' in getattr(teacher, '_prefetched_objects_cache', {}):
-            return next((slot for slot in teacher.lesson_schedules.all() if slot.class_group_id == class_id), None)
-        return TeacherLessonSchedule.objects.filter(teacher_id=self.teacher_id, class_group_id=class_id).first()
+            slots = [slot for slot in teacher.lesson_schedules.all() if slot.class_group_id == class_id]
+            if target_sem_id is not None:
+                matched = next((s for s in slots if s.semester_id == target_sem_id), None)
+                if matched:
+                    return matched
+            return next((s for s in slots if s.semester_id is None), None) or (slots[0] if slots else None)
+        qs = TeacherLessonSchedule.objects.filter(teacher_id=self.teacher_id, class_group_id=class_id)
+        if target_sem_id is not None:
+            matched = qs.filter(semester_id=target_sem_id).first()
+            if matched:
+                return matched
+        return qs.filter(semester__isnull=True).first() or qs.first()
 
     def get_target_dates(self, for_class=None):
         """
