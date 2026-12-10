@@ -140,5 +140,14 @@ SQLite і виконується в CI/на PostgreSQL.
 Регресій у змінених модулях немає: усі тести розкладу, стрічки, бекапів, налаштувань,
 сповіщень і сценаріїв — зелені.
 
+## Реліз 4.23.1
+
+- `VERSION`, `RELEASES.json`, `CHANGELOG.md`, `feed/changelog.py`, `Dockerfile`,
+  `compose.yaml`, `compose.lan.yaml`, `README.md` синхронізовано на `4.23.1`.
+- `scripts/check_version_policy.py` — OK.
+- Додаткові перевірки: `feed.tests_system_updates`, `feed.tests_academic_years`,
+  `feed.tests_audit_fixes` — 73 тести OK (3 skipped).
+
+
 
 
