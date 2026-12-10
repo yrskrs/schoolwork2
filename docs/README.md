@@ -9,6 +9,7 @@
 - [Паралельна ШІ-перевірка, квоти та захист даних — локальна реалізація](guides/AI_CHECKING.md)
 - [Очищення старих Docker-образів](guides/IMAGE_RETENTION.md)
 - [CLOUD_BACKUPS](guides/CLOUD_BACKUPS.md)
+- [Навчальні роки, семестри та розклад](guides/ACADEMIC_PERIODS.md)
 - [INTEGRATION](guides/INTEGRATION.md)
 - [ONLINE_UPDATE_CHECKS](guides/ONLINE_UPDATE_CHECKS.md)
 - [OUTSIDE_STUDENTS](guides/OUTSIDE_STUDENTS.md)

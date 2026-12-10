@@ -148,6 +148,20 @@ SQLite і виконується в CI/на PostgreSQL.
 - Додаткові перевірки: `feed.tests_system_updates`, `feed.tests_academic_years`,
   `feed.tests_audit_fixes` — 73 тести OK (3 skipped).
 
+## Розгортання на сервері
+
+- `192.168.1.13`, `/home/yrsadmin/schoolwork2`: `b3df7fd`/4.23.0 → `8790939`/4.23.1.
+- `scripts/update.sh`: backup `backups/2026-12-10_23-11-54_qomMhZ`, build
+  `schoolwork2-app:4.23.1`, app+ai_worker healthy, миграції 0086/0087 застосовані.
+- `/healthz/`: `{"status":"ok","version":"4.23.1","revision":"8790939…"}`.
+- POSIX-тести оновлювача: 49 OK (1 skipped); cloud archive: 34 OK;
+  `feed.tests_academic_years` на PostgreSQL: 22 OK (включно з concurrency).
+- Повний `feed`+`school_sync` на PostgreSQL: 1695 тестів, 1 failure/30 errors —
+  давні `tests_ai_progress` (connection closed) і `tests_ai_assessment_v4`, не
+  пов’язані зі зміненими файлами.
+- Деталі: `docs/audits/DEPLOY_4_23_1_2026-12-10.md`.
+
+
 
 
 
