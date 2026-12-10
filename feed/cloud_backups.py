@@ -137,7 +137,7 @@ class Adapter:
                 # Shared lists owned/used by this teacher, never other teachers' tasks.
                 for obj in teacher.classes.all(): add(obj)
                 for obj in teacher.subjects.all(): add(obj)
-                for label in ('ClassGroup','Subject'):
+                for label in ('ClassGroup','Subject','AcademicYear'):
                     for obj in apps.get_model('feed',label).objects.filter(created_by=teacher):add(obj)
                 if config['students']:
                     for obj in Submission.objects.filter(Q(teacher=teacher) | Q(teacher__isnull=True, assignment__teacher=teacher)):
@@ -181,6 +181,10 @@ class Adapter:
                     Student = apps.get_model('feed', 'Student')
                     class_ids = [o.pk for o in selected.values() if o._meta.model_name == 'classgroup']
                     for obj in Student.objects.filter(class_group_id__in=class_ids): add(obj)
+                    # Semesters belonging to selected academic years.
+                    Semester = apps.get_model('feed', 'Semester')
+                    year_ids = [o.pk for o in selected.values() if o._meta.model_name == 'academicyear']
+                    for obj in Semester.objects.filter(academic_year_id__in=year_ids): add(obj)
                     changed = len(selected) != before
             data = json.loads(serializers.serialize('json', list(selected.values()), cls=BackupJSONEncoder))
             for row in data:

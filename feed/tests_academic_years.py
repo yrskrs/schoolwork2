@@ -480,3 +480,151 @@ class AcademicYearAndSemesterScheduleTests(TestCase):
             {'action': 'delete_academic_year', 'academic_year_id': str(year.id)},
         )
         self.assertFalse(AcademicYear.objects.filter(pk=year.id).exists())
+
+
+class AcademicYearCloudBackupRestoreTests(TestCase):
+    def test_schema_compatibility_accepts_pre_4_23_backup(self):
+        from .cloud_backups import schema, schema_compatibility
+        current = schema()
+        legacy = {
+            k: list(v)
+            for k, v in current.items()
+            if k not in ('feed.academicyear', 'feed.semester', 'feed.teachersemesterschedulestate')
+        }
+        legacy['feed.teacherlessonschedule'] = [
+            f for f in legacy['feed.teacherlessonschedule'] if f != 'semester'
+        ]
+        compatible, ignored, reason = schema_compatibility(legacy, current)
+        self.assertTrue(compatible, reason)
+        self.assertIn('feed.teacherlessonschedule.semester', ignored)
+
+
+from django.test import TransactionTestCase
+
+
+class AcademicYearCloudBackupRoundtripTests(TransactionTestCase):
+    reset_sequences = True
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from django.db import connection
+        from django.test import override_settings
+
+        self.work = tempfile.TemporaryDirectory(prefix='schoolwork-ay-backup-')
+        self.addCleanup(self.work.cleanup)
+        self.root = Path(self.work.name)
+        self.override = override_settings(MEDIA_ROOT=self.root / 'source-media')
+        self.override.enable()
+        self.addCleanup(self.override.disable)
+        with connection.cursor() as c:
+            c.execute('DROP TABLE IF EXISTS cloud_restore_receipts')
+
+        self.admin_user = User.objects.create_superuser('admin_bk', password='admin-pass')
+        self.admin = Teacher.objects.create(user=self.admin_user, full_name='Admin')
+        self.user = User.objects.create_user('teacher_bk', password='teacher-pass')
+        self.teacher = Teacher.objects.create(user=self.user, full_name='Вчитель')
+        self.school = School.objects.create(name='Школа №1', admin=self.admin_user)
+        self.group = ClassGroup.objects.create(name='10-А', created_by=self.teacher)
+        self.subject = Subject.objects.create(name='Фізика', created_by=self.teacher)
+        self.teacher.classes.add(self.group)
+        self.teacher.subjects.add(self.subject)
+        self.slot = BellSchedule.objects.create(
+            lesson_number=1,
+            start_time=datetime.time(8, 30),
+            end_time=datetime.time(9, 15),
+        )
+        self.year = AcademicYear.objects.create(
+            school=self.school,
+            name='2026–2027',
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2027, 5, 31),
+            is_active=True,
+            created_by=self.teacher,
+        )
+        self.sem1 = Semester.objects.create(
+            academic_year=self.year,
+            name='I семестр',
+            number=1,
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2026, 12, 25),
+        )
+        self.sem2 = Semester.objects.create(
+            academic_year=self.year,
+            name='II семестр',
+            number=2,
+            start_date=datetime.date(2027, 1, 11),
+            end_date=datetime.date(2027, 5, 31),
+        )
+        self.schedule = TeacherLessonSchedule.objects.create(
+            teacher=self.teacher,
+            semester=self.sem1,
+            day_of_week=1,
+            bell_slot=self.slot,
+            class_group=self.group,
+            subject=self.subject,
+        )
+        self.state = TeacherSemesterScheduleState.objects.create(
+            teacher=self.teacher,
+            semester=self.sem2,
+            copied_from_semester=self.sem1,
+            copied_at=timezone.now(),
+            needs_review=True,
+        )
+
+    def _reset_target(self):
+        from django.test import override_settings
+        from .cloud_backups import models as backup_models
+        for model in reversed(list(backup_models().values())):
+            model.objects.all().delete()
+        User.objects.all().delete()
+        user = User.objects.create_superuser(id=1, username='new-admin', password='new-login')
+        teacher = Teacher.objects.create(id=1, user=user, full_name='New Admin')
+        School.objects.create(name='Школа №1', admin=user)
+        target_media = override_settings(MEDIA_ROOT=self.root / 'target-media')
+        target_media.enable()
+        self.addCleanup(target_media.disable)
+        return teacher
+
+    def _run_roundtrip(self, scope, owner_id):
+        from .cloud_backups import Adapter
+        from .tests_cloud_backups import Remote
+        from cloud_backup.archive import Repository
+        from cloud_backup.staging import recovery
+
+        adapter = Adapter()
+        repo = Repository(Remote(), 'schoolwork', 'b' * 32, 'пароль')
+        config = {
+            'repository': 'b' * 32,
+            'scope': scope,
+            'materials': True,
+            'students': True,
+            'student_files': True,
+            'format': 'incremental',
+        }
+        with adapter.snapshot(owner_id, config) as entries:
+            result = repo.backup(entries, scope=scope)
+        snapshot = result['snapshot']
+        config['_snapshot'] = snapshot
+
+        target = self._reset_target()
+        with recovery(self.root, repo, snapshot, scope) as directory:
+            validation = adapter.validate(target.pk, config, directory)
+            self.assertGreater(validation['records'], 0)
+            adapter.restore(target.pk, config, directory)
+
+        self.assertEqual(AcademicYear.objects.count(), 1)
+        self.assertEqual(Semester.objects.count(), 2)
+        self.assertEqual(TeacherLessonSchedule.objects.count(), 1)
+        restored_slot = TeacherLessonSchedule.objects.get()
+        self.assertEqual(restored_slot.semester.name, 'I семестр')
+        restored_state = TeacherSemesterScheduleState.objects.get()
+        self.assertTrue(restored_state.needs_review)
+        self.assertEqual(restored_state.semester.name, 'II семестр')
+
+    def test_personal_backup_restore_preserves_academic_years_and_semesters(self):
+        self._run_roundtrip('personal', self.teacher.pk)
+
+    def test_server_backup_restore_preserves_academic_years_and_semesters(self):
+        self._run_roundtrip('server', self.admin.pk)
+
