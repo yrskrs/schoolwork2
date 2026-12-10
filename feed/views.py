@@ -75,8 +75,7 @@ from .models import (
 )
 from .academic_periods import (
     copy_semester_schedule,
-    ensure_teacher_semester_rollover,
-    get_active_semester_for_date,
+    ensure_teacher_semester_rollover_for_request,
     get_current_or_target_semester,
     get_schedules_queryset_for_teacher,
     get_teacher_pending_schedule_review,
@@ -302,6 +301,7 @@ def get_calendar_context(year=None, month=None, selected_date_str=None, class_gr
         upcoming_qs.prefetch_related('schedule_targets__class_group', 'classes'),
         rest_qs.prefetch_related('schedule_targets__class_group', 'classes')
     ))
+    visible_all = _prime_assignment_target_semesters(visible_all)
     if subject_id:
         visible_all = [a for a in visible_all if a.subject_id == int(subject_id)]
 
@@ -410,6 +410,21 @@ def _parse_filter_params(request):
     return class_group_id, subject_id, date_str, query
 
 
+def _prime_assignment_target_semesters(assignments):
+    """
+    Один раз визначає цільовий семестр для кожного завдання списку, щоб стрічка,
+    календар і картки не виконували окремий запит на кожен клас/завдання.
+    """
+    from .academic_periods import SemesterLookup
+    lookup = SemesterLookup()
+    primed = []
+    for assignment in assignments:
+        semester = lookup.for_date(assignment.schedule_reference_date())
+        assignment._target_semester_id = semester.id if semester else None
+        primed.append(assignment)
+    return primed
+
+
 def _filter_assignments_by_lesson_date(assignments, dt_val, class_group_id=None):
     """
     Фільтрує завдання за датою УРОКУ (на яку призначено завдання), гармонізовано з календарем.
@@ -426,7 +441,9 @@ def _filter_assignments_by_lesson_date(assignments, dt_val, class_group_id=None)
         dt_val = dt_val.date()
 
     matching_ids = []
-    for a in assignments.prefetch_related('schedule_targets', 'classes'):
+    for a in _prime_assignment_target_semesters(
+        assignments.prefetch_related('schedule_targets', 'classes')
+    ):
         if dt_val in a.get_target_dates(for_class=class_group_id):
             matching_ids.append(a.id)
     return assignments.filter(id__in=matching_ids)
@@ -490,6 +507,8 @@ def index(request):
     if class_group_id:
         for a in page_obj.object_list:
             a._for_class_id = class_group_id
+
+    page_obj.object_list = _prime_assignment_target_semesters(page_obj.object_list)
 
     context = {
         'assignments': page_obj.object_list,
@@ -983,6 +1002,8 @@ def feed_fragment(request):
         for a in page_obj.object_list:
             a._for_class_id = class_group_id
 
+    page_obj.object_list = _prime_assignment_target_semesters(page_obj.object_list)
+
     context = {
         'assignments': page_obj.object_list,
         'page_obj': page_obj,
@@ -1454,10 +1475,12 @@ def teacher_live_status(request):
     now_dt = timezone.localtime(timezone.now())
 
     from .utils import get_teacher_live_lesson_status, get_teacher_upcoming_notifications
-    live_status = get_teacher_live_lesson_status(teacher, now_dt=now_dt)
-    notifs = get_teacher_upcoming_notifications(teacher, now_dt=now_dt)
+    pending_review = get_teacher_pending_schedule_review(teacher, ref_date=now_dt.date(), request=request)
+    live_status = get_teacher_live_lesson_status(teacher, now_dt=now_dt, allow_rollover=False)
+    notifs = get_teacher_upcoming_notifications(
+        teacher, now_dt=now_dt, pending_review=pending_review, allow_rollover=False
+    )
     conducted_info = teacher.get_conducted_lessons_info()
-    pending_review = get_teacher_pending_schedule_review(teacher, ref_date=now_dt.date())
 
     assignments_qs = Assignment.objects.filter(teacher=teacher)
     counts = {
@@ -5895,6 +5918,24 @@ def delete_submission(request, sub_id):
 # КЕРУВАННЯ УЧНЯМИ ТА КЛАСАМИ (STUDENT ROSTER & PROFILE MANAGEMENT)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def _resolve_posted_semester(request):
+    """
+    Повертає (semester, error_message) для POST збереження/очищення розкладу.
+
+    Порожній semester_id означає «поточний/цільовий семестр»; явно переданий,
+    але некоректний ідентифікатор не повинен тихо зберігати розклад в інший семестр.
+    """
+    raw = (request.POST.get('semester_id') or '').strip()
+    if not raw:
+        return get_current_or_target_semester(), None
+    if not raw.isdigit():
+        return None, 'Некоректний семестр для розкладу.'
+    semester = Semester.objects.filter(pk=int(raw)).first()
+    if semester is None:
+        return None, 'Семестр не знайдено. Оновіть сторінку й спробуйте ще раз.'
+    return semester, None
+
+
 @teacher_required
 def teacher_students(request):
     """
@@ -6034,8 +6075,10 @@ def teacher_students(request):
             saved_count = 0
             cleared_count = 0
 
-            sem_id_str = (request.POST.get('semester_id') or '').strip()
-            target_semester = Semester.objects.filter(pk=int(sem_id_str)).first() if sem_id_str.isdigit() else get_current_or_target_semester()
+            target_semester, sem_error = _resolve_posted_semester(request)
+            if sem_error:
+                messages.error(request, sem_error)
+                return redirect(f"{reverse('teacher_students')}?tab=schedule")
 
             for day_num in days_list:
                 for slot in bell_slots_all:
@@ -6078,8 +6121,10 @@ def teacher_students(request):
             return redirect(f"{reverse('teacher_students')}?tab=schedule")
 
         elif action == 'clear_teacher_schedule' and teacher:
-            sem_id_str = (request.POST.get('semester_id') or '').strip()
-            target_semester = Semester.objects.filter(pk=int(sem_id_str)).first() if sem_id_str.isdigit() else get_current_or_target_semester()
+            target_semester, sem_error = _resolve_posted_semester(request)
+            if sem_error:
+                messages.error(request, sem_error)
+                return redirect(f"{reverse('teacher_students')}?tab=schedule")
             TeacherLessonSchedule.objects.filter(teacher=teacher, semester=target_semester).delete()
             if target_semester:
                 mark_semester_schedule_reviewed(teacher, target_semester)
@@ -6133,7 +6178,7 @@ def teacher_students(request):
 
     # Навчальні роки, семестри та автокопіювання розкладу при завершенні семестру
     if teacher:
-        ensure_teacher_semester_rollover(teacher, ref_date=today_date)
+        ensure_teacher_semester_rollover_for_request(teacher, request=request, ref_date=today_date)
 
     academic_years = list(AcademicYear.objects.prefetch_related('semesters').order_by('-start_date', '-id'))
     sem_param = (request.GET.get('semester') or '').strip()
@@ -8790,8 +8835,6 @@ def teacher_settings_view(request):
         'is_superadmin_mode': request.session.get('superadmin_mode', False),
         'bell_schedules': BellSchedule.objects.all().order_by('lesson_number'),
         'academic_years': list(AcademicYear.objects.prefetch_related('semesters').order_by('-start_date', '-id')),
-        'active_academic_year': AcademicYear.objects.filter(is_active=True).first() or AcademicYear.objects.order_by('-start_date').first(),
-        'current_semester': get_current_or_target_semester(),
         'env_stats': env_stats,
         'ai_settings': ai_settings,
         'ai_providers': [(group['provider'], group['title']) for group in PROVIDER_CATALOG],
@@ -9412,11 +9455,19 @@ def api_teacher_schedules(request):
     для динамічного відображення прив'язки до розкладу для кожного класу.
     """
     teacher = request.user.teacher_profile
-    sem_id = request.GET.get('semester_id', '').strip()
-    sem = Semester.objects.filter(pk=int(sem_id)).first() if sem_id.isdigit() else None
-    schedules = get_schedules_queryset_for_teacher(
-        teacher, semester=sem
-    ).select_related('bell_slot', 'class_group').order_by('class_group__grade', 'class_group__letter', 'day_of_week', 'bell_slot__lesson_number')
+    raw_sem = (request.GET.get('semester_id') or '').strip()
+    if raw_sem:
+        if not raw_sem.isdigit():
+            return JsonResponse({'status': 'error', 'message': 'Некоректний семестр.'}, status=400)
+        sem = Semester.objects.filter(pk=int(raw_sem)).first()
+        if sem is None:
+            return JsonResponse({'status': 'error', 'message': 'Семестр не знайдено.'}, status=404)
+        schedules = get_schedules_queryset_for_teacher(teacher, semester=sem)
+    else:
+        schedules = get_schedules_queryset_for_teacher(teacher)
+    schedules = schedules.select_related('bell_slot', 'class_group').order_by(
+        'class_group__grade', 'class_group__letter', 'day_of_week', 'bell_slot__lesson_number'
+    )
 
     day_names = {1: 'Понеділок', 2: 'Вівторок', 3: 'Середа', 4: 'Четвер', 5: "П'ятниця", 6: 'Субота', 7: 'Неділя'}
 

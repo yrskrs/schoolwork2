@@ -255,7 +255,7 @@ class Teacher(models.Model):
         """Повертає предмет, який вчитель викладає найбільше (за розкладом уроків або створеними завданнями)."""
         from django.db.models import Count
         from .academic_periods import get_schedules_queryset_for_teacher
-        active_schedules = get_schedules_queryset_for_teacher(self)
+        active_schedules = get_schedules_queryset_for_teacher(self, allow_rollover=False)
         sch_subj = (
             active_schedules.filter(subject__isnull=False)
             .values('subject')
@@ -603,6 +603,20 @@ class AcademicYear(models.Model):
         from django.core.exceptions import ValidationError
         if self.start_date and self.end_date and self.start_date > self.end_date:
             raise ValidationError('Дата початку навчального року не може бути пізніше за дату завершення.')
+        if self.start_date and self.end_date:
+            overlapping = AcademicYear.objects.filter(
+                start_date__lte=self.end_date,
+                end_date__gte=self.start_date,
+            )
+            if self.pk:
+                overlapping = overlapping.exclude(pk=self.pk)
+            if overlapping.exists():
+                conflict = overlapping.first()
+                raise ValidationError(
+                    f'Період перетинається з навчальним роком «{conflict.name}» '
+                    f'({conflict.start_date.strftime("%d.%m.%Y")} – '
+                    f'{conflict.end_date.strftime("%d.%m.%Y")}).'
+                )
 
     def status_for_date(self, ref_date=None):
         ref = ref_date or timezone.localdate()
@@ -632,6 +646,12 @@ class Semester(models.Model):
         verbose_name = 'Семестр'
         verbose_name_plural = 'Семестри'
         ordering = ['academic_year__start_date', 'number', 'start_date', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['academic_year', 'number'],
+                name='uniq_semester_number_per_year',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.name} ({self.academic_year.name})"
@@ -656,6 +676,16 @@ class Semester(models.Model):
             if overlapping.exists():
                 conflict = overlapping.first()
                 raise ValidationError(f'Період перетинається з існуючим семестром «{conflict.name}».')
+            duplicate_number = Semester.objects.filter(
+                academic_year_id=self.academic_year_id,
+                number=self.number,
+            )
+            if self.pk:
+                duplicate_number = duplicate_number.exclude(pk=self.pk)
+            if duplicate_number.exists():
+                raise ValidationError(
+                    f'Семестр із номером {self.number} уже існує в цьому навчальному році.'
+                )
 
     def status_for_date(self, ref_date=None):
         ref = ref_date or timezone.localdate()
@@ -1134,13 +1164,26 @@ class Assignment(models.Model):
                     t_date = base_d + datetime.timedelta(days=diff)
                 if t_date:
                     lesson_dates.append(t_date)
-        elif self.teacher and self.classes.exists():
+        elif self.teacher and self.classes.all():
             from .academic_periods import get_schedules_queryset_for_teacher
-            base_dt = self.published_at or self.created_at or timezone.now()
-            base_d = timezone.localtime(base_dt).date()
-            t_schedules = get_schedules_queryset_for_teacher(self.teacher, ref_date=base_d).filter(
-                class_group__in=self.classes.all()
-            )
+            teacher = self.teacher
+            base_d = self.schedule_reference_date()
+            class_ids = [cls.id for cls in self.classes.all()]
+            target_sem_id = self._get_target_semester_id()
+            prefetched = getattr(teacher, '_prefetched_objects_cache', {})
+            if 'lesson_schedules' in prefetched:
+                teacher_slots = [
+                    slot for slot in teacher.lesson_schedules.all()
+                    if slot.class_group_id in class_ids
+                ]
+                scoped = [slot for slot in teacher_slots if slot.semester_id == target_sem_id] if target_sem_id else []
+                if not scoped:
+                    scoped = [slot for slot in teacher_slots if slot.semester_id is None] or teacher_slots
+                t_schedules = scoped
+            else:
+                t_schedules = get_schedules_queryset_for_teacher(
+                    teacher, ref_date=self.schedule_reference_date(), allow_rollover=False
+                ).filter(class_group__in=class_ids)
             for ts in t_schedules:
                 diff = (ts.day_of_week - (base_d.weekday() + 1)) % 7
                 lesson_dates.append(base_d + datetime.timedelta(days=diff))
@@ -1291,26 +1334,47 @@ class Assignment(models.Model):
             return list(self.schedule_targets.all())
         return list(self.schedule_targets.select_related('bell_slot', 'class_group').all())
 
-    def _class_lesson_schedule(self, class_id):
-        from .academic_periods import get_current_or_target_semester
-        teacher = self.teacher
+    def schedule_reference_date(self):
+        """Дата, відносно якої визначається семестр розкладу для цього завдання."""
         base_dt = self.published_at or self.created_at or timezone.now()
-        base_d = timezone.localtime(base_dt).date()
-        target_sem = get_current_or_target_semester(base_d)
-        target_sem_id = target_sem.id if target_sem else None
+        return timezone.localtime(base_dt).date()
+
+    def _get_target_semester_id(self):
+        """
+        Повертає id цільового семестру для розкладу завдання.
+
+        Результат кешується на екземплярі завдання, щоб стрічка й календар не
+        виконували окремий запит для кожного класу та кожної картки.
+        """
+        if hasattr(self, '_target_semester_id'):
+            return self._target_semester_id
+        from .academic_periods import get_current_or_target_semester
+        semester = get_current_or_target_semester(self.schedule_reference_date())
+        self._target_semester_id = semester.id if semester else None
+        return self._target_semester_id
+
+    def _class_lesson_schedule(self, class_id):
+        teacher = self.teacher
         if 'lesson_schedules' in getattr(teacher, '_prefetched_objects_cache', {}):
             slots = [slot for slot in teacher.lesson_schedules.all() if slot.class_group_id == class_id]
-            if target_sem_id is not None:
-                matched = next((s for s in slots if s.semester_id == target_sem_id), None)
-                if matched:
-                    return matched
-            return next((s for s in slots if s.semester_id is None), None) or (slots[0] if slots else None)
-        qs = TeacherLessonSchedule.objects.filter(teacher_id=self.teacher_id, class_group_id=class_id)
-        if target_sem_id is not None:
-            matched = qs.filter(semester_id=target_sem_id).first()
+            if not any(slot.semester_id for slot in slots):
+                # Усі слоти — legacy (без семестру): не звертаємося до таблиці семестрів.
+                return next((slot for slot in slots if slot.semester_id is None), None) or (slots[0] if slots else None)
+            target_sem_id = self._get_target_semester_id()
+            matched = next((slot for slot in slots if slot.semester_id == target_sem_id), None)
             if matched:
                 return matched
-        return qs.filter(semester__isnull=True).first() or qs.first()
+            return next((slot for slot in slots if slot.semester_id is None), None) or (slots[0] if slots else None)
+
+        qs = TeacherLessonSchedule.objects.filter(teacher_id=self.teacher_id, class_group_id=class_id)
+        slots = list(qs.select_related('bell_slot'))
+        if not any(slot.semester_id for slot in slots):
+            return next((slot for slot in slots if slot.semester_id is None), None) or (slots[0] if slots else None)
+        target_sem_id = self._get_target_semester_id()
+        matched = next((slot for slot in slots if slot.semester_id == target_sem_id), None)
+        if matched:
+            return matched
+        return next((slot for slot in slots if slot.semester_id is None), None) or (slots[0] if slots else None)
 
     def get_target_dates(self, for_class=None):
         """

@@ -61,18 +61,26 @@ def teacher_stats_context(request):
                     ).count()
                 context['pending_submissions_count'] = count
 
+                # Стан автокопіювання розкладу визначаємо один раз на запит:
+                # раніше rollover виконувався окремо з live-status, сповіщень і банера.
+                from .academic_periods import get_teacher_pending_schedule_review
+                pending_review = get_teacher_pending_schedule_review(teacher, request=request)
+                context['pending_schedule_review'] = pending_review
+
                 # Інформер поточного уроку вчителя
                 from .utils import get_teacher_live_lesson_status, get_teacher_upcoming_notifications
-                context['live_lesson_status'] = get_teacher_live_lesson_status(teacher)
+                context['live_lesson_status'] = get_teacher_live_lesson_status(
+                    teacher, allow_rollover=False
+                )
 
                 # Центр сповіщень
-                notifs = get_teacher_upcoming_notifications(teacher)
+                notifs = get_teacher_upcoming_notifications(
+                    teacher, pending_review=pending_review, allow_rollover=False
+                )
                 context['upcoming_notifications'] = notifs
                 context['unread_notifications_count'] = len([n for n in notifs if n.get('type') == 'missing_task'])
 
-                # Лічильник проведених уроків вчителя та статус перегляду розкладу нового семестру
-                from .academic_periods import get_teacher_pending_schedule_review
-                context['pending_schedule_review'] = get_teacher_pending_schedule_review(teacher)
+                # Лічильник проведених уроків вчителя
                 context['teacher_conducted_lessons'] = teacher.get_conducted_lessons_info()
         except Exception:
             pass

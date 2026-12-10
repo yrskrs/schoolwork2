@@ -35,6 +35,23 @@
             isPolling = false;
             if (data.status !== 'success') return;
 
+            // Новий семестр: якщо сервер повідомив про стан перегляду, а банер ще
+            // не відрендерено (сторінку відкрито до завершення семестру),
+            // один раз оновлюємо дашборд, щоб показати серверний банер.
+            if (data.pending_schedule_review && window.location.pathname === '/teacher/') {
+                var reviewBanner = document.getElementById('dashboard-semester-review-banner');
+                if (!reviewBanner) {
+                    var reloadKey = 'semester-review-reload-' + data.pending_schedule_review.semester_id;
+                    try {
+                        if (!sessionStorage.getItem(reloadKey)) {
+                            sessionStorage.setItem(reloadKey, '1');
+                            window.location.reload();
+                            return;
+                        }
+                    } catch (e) { /* приватний режим: просто чекаємо наступного завантаження */ }
+                }
+            }
+
             // ── 1. Центр сповіщень та лічильники ──────────────────────────────
             var unread = data.unread_notifications_count || 0;
             var notifsCount = data.notifications_count || 0;

@@ -15,6 +15,10 @@ from django.db.models import Q
 
 _URL_TITLE_CACHE = {}
 
+# Сентинел: дозволяє відрізнити «стан перегляду вже обчислено (можливо None)»
+# від «ще не обчислено» у get_teacher_upcoming_notifications.
+_PENDING_REVIEW_UNSET = object()
+
 
 def fetch_url_title(url: str, timeout: float = 2.0) -> str:
     """
@@ -1574,13 +1578,13 @@ def get_published_tasks_for_lesson(teacher, lesson, lesson_date):
     return matched
 
 
-def get_teacher_live_lesson_status(teacher, now_dt=None):
+def get_teacher_live_lesson_status(teacher, now_dt=None, allow_rollover=True):
     import datetime
     from django.utils import timezone
     from django.urls import reverse
     from urllib.parse import urlencode
     now = now_dt or timezone.localtime(timezone.now())
-    status = _get_teacher_live_lesson_status(teacher, now_dt=now)
+    status = _get_teacher_live_lesson_status(teacher, now_dt=now, allow_rollover=allow_rollover)
     for kind in ('current', 'next'):
         lesson = status.get(f'{kind}_lesson')
         task_info = None
@@ -1604,7 +1608,7 @@ def get_teacher_live_lesson_status(teacher, now_dt=None):
     return status
 
 
-def _get_teacher_live_lesson_status(teacher, now_dt=None):
+def _get_teacher_live_lesson_status(teacher, now_dt=None, allow_rollover=True):
     """
     Обчислює стан поточного уроку / перерви для вчителя в реальному часі.
     Повертає словник зі статусом, назвою уроку, залишковим часом тощо.
@@ -1614,7 +1618,9 @@ def _get_teacher_live_lesson_status(teacher, now_dt=None):
 
     now = now_dt or timezone.localtime(timezone.now())
     today_date = now.date()
-    schedules_qs = get_schedules_queryset_for_teacher(teacher, ref_date=today_date)
+    schedules_qs = get_schedules_queryset_for_teacher(
+        teacher, ref_date=today_date, allow_rollover=allow_rollover
+    )
 
     if not teacher or not schedules_qs.exists():
         return {
@@ -1774,7 +1780,8 @@ def _get_teacher_live_lesson_status(teacher, now_dt=None):
     }
 
 
-def get_teacher_upcoming_notifications(teacher, now_dt=None):
+def get_teacher_upcoming_notifications(teacher, now_dt=None, pending_review=_PENDING_REVIEW_UNSET,
+                                       allow_rollover=True):
     """
     Формує список активних сповіщень для вчителя:
     1. Урок починається скоро або триває прямо зараз, але завдання для цього класу не опубліковано.
@@ -1794,7 +1801,8 @@ def get_teacher_upcoming_notifications(teacher, now_dt=None):
     today_weekday = today.weekday() + 1
     now_min = now.time().hour * 60 + now.time().minute
 
-    pending_review = get_teacher_pending_schedule_review(teacher, ref_date=today)
+    if pending_review is _PENDING_REVIEW_UNSET:
+        pending_review = get_teacher_pending_schedule_review(teacher, ref_date=today)
     if pending_review:
         sem = pending_review.semester
         src_name = (
@@ -1816,7 +1824,9 @@ def get_teacher_upcoming_notifications(teacher, now_dt=None):
         })
 
     # 1. Перевіряємо уроки на сьогодні
-    today_lessons = get_schedules_queryset_for_teacher(teacher, ref_date=today).filter(
+    today_lessons = get_schedules_queryset_for_teacher(
+        teacher, ref_date=today, allow_rollover=allow_rollover
+    ).filter(
         day_of_week=today_weekday
     ).select_related('bell_slot', 'class_group', 'subject').order_by('bell_slot__lesson_number')
 

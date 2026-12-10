@@ -1,14 +1,19 @@
 """Тести для навчальних років, семестрів, розкладу по семестрах та автокопіювання."""
 import datetime
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from unittest import skipUnless
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
-from django.test import TestCase
+from django.db import close_old_connections, connection
+from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
 from .academic_periods import (
     ensure_teacher_semester_rollover,
+    get_current_or_target_semester,
     get_teacher_pending_schedule_review,
 )
 from .middleware import set_has_admin
@@ -31,8 +36,10 @@ class AcademicYearAndSemesterScheduleTests(TestCase):
     def setUp(self):
         User.objects.create_superuser('admin_setup', password='password123')
         set_has_admin(True)
-        self.user = User.objects.create_user('schedule_teacher', password='password123')
+        self.user = User.objects.create_superuser('schedule_teacher', password='password123')
         self.teacher = Teacher.objects.create(user=self.user, full_name='Іван Коваленко')
+        self.plain_user = User.objects.create_user('plain_teacher', password='password123')
+        self.plain_teacher = Teacher.objects.create(user=self.plain_user, full_name='Звичайний Вчитель')
         self.school = School.objects.create(name='Ліцей №1', admin=self.user)
         self.subject = Subject.objects.create(name='Інформатика')
         self.subject2 = Subject.objects.create(name='Математика')
@@ -40,6 +47,7 @@ class AcademicYearAndSemesterScheduleTests(TestCase):
         self.class_9b = ClassGroup.objects.create(name='9-Б', grade=9, letter='Б')
         self.teacher.subjects.add(self.subject, self.subject2)
         self.teacher.classes.add(self.class_9a, self.class_9b)
+        self.plain_teacher.classes.add(self.class_9a)
         self.slot1 = BellSchedule.objects.create(
             lesson_number=1,
             start_time=datetime.time(8, 30),
@@ -414,6 +422,379 @@ class AcademicYearAndSemesterScheduleTests(TestCase):
             ).classes.add(self.class_9a)
             self.assertEqual(self.teacher.get_calculated_conducted_lessons(), 1)
 
+    def test_rollover_runs_once_per_page_request(self):
+        """Контекстний процесор, live-status і сповіщення не дублюють rollover."""
+        from .academic_periods import ensure_teacher_semester_rollover as real_rollover
+        from .middleware import set_has_admin
+
+        set_has_admin(True)
+        year = AcademicYear.objects.create(
+            school=self.school,
+            name='2026–2027',
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2027, 5, 31),
+            is_active=True,
+        )
+        sem = Semester.objects.create(
+            academic_year=year,
+            name='I семестр',
+            number=1,
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2026, 12, 25),
+        )
+        TeacherLessonSchedule.objects.create(
+            teacher=self.teacher,
+            semester=sem,
+            day_of_week=1,
+            bell_slot=self.slot1,
+            class_group=self.class_9a,
+            subject=self.subject,
+        )
+        with patch('feed.academic_periods.ensure_teacher_semester_rollover',
+                   wraps=real_rollover) as mocked_rollover:
+            response = self.client.get(reverse('teacher_dashboard'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(mocked_rollover.call_count, 1)
+
+        with patch('feed.academic_periods.ensure_teacher_semester_rollover',
+                   wraps=real_rollover) as mocked_rollover:
+            live_response = self.client.get(reverse('teacher_live_status'))
+        self.assertEqual(live_response.status_code, 200)
+        self.assertEqual(mocked_rollover.call_count, 1)
+
+    def test_active_year_without_semesters_is_not_replaced_by_old_year(self):
+        """Активний рік без семестрів не повинен підставляти семестр минулого року."""
+        old_year = AcademicYear.objects.create(
+            school=self.school,
+            name='2025–2026',
+            start_date=datetime.date(2025, 9, 1),
+            end_date=datetime.date(2026, 5, 31),
+            is_active=False,
+        )
+        Semester.objects.create(
+            academic_year=old_year,
+            name='II семестр',
+            number=2,
+            start_date=datetime.date(2026, 1, 12),
+            end_date=datetime.date(2026, 5, 31),
+        )
+        new_year = AcademicYear.objects.create(
+            school=self.school,
+            name='2026–2027',
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2027, 5, 31),
+            is_active=True,
+        )
+        ref = datetime.date(2026, 12, 1)
+        self.assertIsNone(get_current_or_target_semester(ref))
+        self.assertIsNone(ensure_teacher_semester_rollover(self.teacher, ref_date=ref))
+
+        response = self.client.get(reverse('teacher_students') + '?tab=schedule')
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context['selected_semester'])
+        self.assertEqual(response.context['selected_academic_year'].id, new_year.id)
+
+    def test_legacy_schedule_binds_to_current_target_semester(self):
+        """Legacy-розклад переноситься в поточний/наступний семестр активного року."""
+        old_year = AcademicYear.objects.create(
+            school=self.school,
+            name='2025–2026',
+            start_date=datetime.date(2025, 9, 1),
+            end_date=datetime.date(2026, 5, 31),
+            is_active=False,
+        )
+        old_sem = Semester.objects.create(
+            academic_year=old_year,
+            name='I семестр',
+            number=1,
+            start_date=datetime.date(2025, 9, 1),
+            end_date=datetime.date(2025, 12, 25),
+        )
+        new_year = AcademicYear.objects.create(
+            school=self.school,
+            name='2026–2027',
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2027, 5, 31),
+            is_active=True,
+        )
+        new_sem = Semester.objects.create(
+            academic_year=new_year,
+            name='I семестр',
+            number=1,
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2026, 12, 25),
+        )
+        legacy = TeacherLessonSchedule.objects.create(
+            teacher=self.teacher,
+            day_of_week=1,
+            bell_slot=self.slot1,
+            class_group=self.class_9a,
+            subject=self.subject,
+        )
+        ensure_teacher_semester_rollover(self.teacher, ref_date=datetime.date(2026, 10, 1))
+        legacy.refresh_from_db()
+        self.assertEqual(legacy.semester_id, new_sem.id)
+        self.assertFalse(
+            TeacherLessonSchedule.objects.filter(teacher=self.teacher, semester=old_sem).exists()
+        )
+
+    def test_rollover_is_idempotent(self):
+        """Повторний rollover не дублює слоти й не створює другий стан."""
+        old_year = AcademicYear.objects.create(
+            school=self.school,
+            name='2025–2026',
+            start_date=datetime.date(2025, 9, 1),
+            end_date=datetime.date(2026, 5, 31),
+            is_active=False,
+        )
+        old_sem = Semester.objects.create(
+            academic_year=old_year,
+            name='II семестр',
+            number=2,
+            start_date=datetime.date(2026, 1, 12),
+            end_date=datetime.date(2026, 5, 31),
+        )
+        new_year = AcademicYear.objects.create(
+            school=self.school,
+            name='2026–2027',
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2027, 5, 31),
+            is_active=True,
+        )
+        new_sem = Semester.objects.create(
+            academic_year=new_year,
+            name='I семестр',
+            number=1,
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2026, 12, 25),
+        )
+        TeacherLessonSchedule.objects.create(
+            teacher=self.teacher,
+            semester=old_sem,
+            day_of_week=1,
+            bell_slot=self.slot1,
+            class_group=self.class_9a,
+            subject=self.subject,
+        )
+        ref = datetime.date(2026, 10, 1)
+        first = ensure_teacher_semester_rollover(self.teacher, ref_date=ref)
+        second = ensure_teacher_semester_rollover(self.teacher, ref_date=ref)
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.assertEqual(
+            TeacherLessonSchedule.objects.filter(teacher=self.teacher, semester=new_sem).count(), 1
+        )
+        self.assertEqual(
+            TeacherSemesterScheduleState.objects.filter(teacher=self.teacher, semester=new_sem).count(), 1
+        )
+
+    def test_regular_teacher_cannot_manage_academic_periods(self):
+        """Звичайний учитель бачить періоди, але не може їх створювати/видаляти."""
+        year = AcademicYear.objects.create(
+            school=self.school,
+            name='2026–2027',
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2027, 5, 31),
+            is_active=True,
+        )
+        self.client.force_login(self.plain_user)
+        response = self.client.post(
+            reverse('teacher_students') + '?tab=schedule',
+            {
+                'action': 'create_academic_year',
+                'name': 'Заборонений рік',
+                'start_date': '2027-09-01',
+                'end_date': '2028-05-31',
+                'is_active': '1',
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(AcademicYear.objects.filter(name='Заборонений рік').exists())
+
+        self.client.post(
+            reverse('teacher_students') + '?tab=schedule',
+            {'action': 'delete_academic_year', 'academic_year_id': str(year.id), 'force_delete': '1'},
+        )
+        self.assertTrue(AcademicYear.objects.filter(pk=year.id).exists())
+
+    def test_delete_requires_confirmation_when_schedule_exists(self):
+        """Видалення періоду з уроками вимагає явного force_delete."""
+        year = AcademicYear.objects.create(
+            school=self.school,
+            name='2026–2027',
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2027, 5, 31),
+            is_active=True,
+        )
+        sem = Semester.objects.create(
+            academic_year=year,
+            name='I семестр',
+            number=1,
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2026, 12, 25),
+        )
+        TeacherLessonSchedule.objects.create(
+            teacher=self.teacher,
+            semester=sem,
+            day_of_week=1,
+            bell_slot=self.slot1,
+            class_group=self.class_9a,
+            subject=self.subject,
+        )
+        self.client.post(
+            reverse('teacher_students') + '?tab=schedule',
+            {'action': 'delete_semester', 'semester_id': str(sem.id)},
+        )
+        self.assertTrue(Semester.objects.filter(pk=sem.id).exists())
+
+        self.client.post(
+            reverse('teacher_students') + '?tab=schedule',
+            {'action': 'delete_semester', 'semester_id': str(sem.id), 'force_delete': '1'},
+        )
+        self.assertFalse(Semester.objects.filter(pk=sem.id).exists())
+
+    def test_overlapping_academic_years_and_semester_numbers_are_rejected(self):
+        year = AcademicYear.objects.create(
+            school=self.school,
+            name='2026–2027',
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2027, 5, 31),
+            is_active=True,
+        )
+        self.client.post(
+            reverse('teacher_students') + '?tab=schedule',
+            {
+                'action': 'create_academic_year',
+                'name': 'Дубль',
+                'start_date': '2027-01-01',
+                'end_date': '2027-08-31',
+                'is_active': '1',
+            },
+        )
+        self.assertEqual(AcademicYear.objects.count(), 1)
+
+        Semester.objects.create(
+            academic_year=year,
+            name='I семестр',
+            number=1,
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2026, 12, 25),
+        )
+        self.client.post(
+            reverse('teacher_students') + '?tab=schedule',
+            {
+                'action': 'create_semester',
+                'academic_year_id': str(year.id),
+                'name': 'Другий з тим самим номером',
+                'number': '1',
+                'start_date': '2027-02-01',
+                'end_date': '2027-03-01',
+            },
+        )
+        self.assertEqual(Semester.objects.filter(academic_year=year).count(), 1)
+
+    def test_update_year_cannot_leave_semesters_outside(self):
+        year = AcademicYear.objects.create(
+            school=self.school,
+            name='2026–2027',
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2027, 5, 31),
+            is_active=True,
+        )
+        sem = Semester.objects.create(
+            academic_year=year,
+            name='I семестр',
+            number=1,
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2026, 12, 25),
+        )
+        self.client.post(
+            reverse('teacher_students') + '?tab=schedule',
+            {
+                'action': 'update_academic_year',
+                'academic_year_id': str(year.id),
+                'name': year.name,
+                'start_date': '2026-11-01',
+                'end_date': '2027-05-31',
+                'is_active': '1',
+            },
+        )
+        year.refresh_from_db()
+        self.assertEqual(year.start_date, datetime.date(2026, 9, 1))
+        self.assertTrue(Semester.objects.filter(pk=sem.pk).exists())
+
+    def test_api_and_schedule_post_reject_unknown_semester(self):
+        """Некоректний semester_id не повинен тихо зберігати розклад в інший семестр."""
+        response = self.client.get(reverse('api_teacher_schedules'), {'semester_id': 'abc'})
+        self.assertEqual(response.status_code, 400)
+        response = self.client.get(reverse('api_teacher_schedules'), {'semester_id': '999999'})
+        self.assertEqual(response.status_code, 404)
+
+        response = self.client.post(
+            reverse('teacher_students') + '?tab=schedule',
+            {
+                'action': 'save_teacher_schedule',
+                'semester_id': '999999',
+                f'cell_1_{self.slot1.id}_class': str(self.class_9a.id),
+                f'cell_1_{self.slot1.id}_subject': str(self.subject.id),
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(TeacherLessonSchedule.objects.filter(teacher=self.teacher).exists())
+
+    def test_feed_query_count_stays_flat_with_semester_schedule(self):
+        """Стрічка не повинна робити запит до семестрів на кожну картку/клас."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        year = AcademicYear.objects.create(
+            school=self.school,
+            name='2026–2027',
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2027, 5, 31),
+            is_active=True,
+        )
+        sem = Semester.objects.create(
+            academic_year=year,
+            name='I семестр',
+            number=1,
+            start_date=datetime.date(2026, 9, 1),
+            end_date=datetime.date(2026, 12, 25),
+        )
+        TeacherLessonSchedule.objects.create(
+            teacher=self.teacher,
+            semester=sem,
+            day_of_week=1,
+            bell_slot=self.slot1,
+            class_group=self.class_9a,
+            subject=self.subject,
+        )
+        self.client.get(reverse('index'))
+        for index in range(30):
+            item = Assignment.objects.create(
+                teacher=self.teacher,
+                subject=self.subject,
+                title=f'Робота {index}',
+                status=Assignment.STATUS_PUBLISHED,
+                published_at=timezone.now(),
+            )
+            item.classes.add(self.class_9a)
+        with CaptureQueriesContext(connection) as first_page:
+            response = self.client.get(reverse('index'))
+        for index in range(30, 60):
+            item = Assignment.objects.create(
+                teacher=self.teacher,
+                subject=self.subject,
+                title=f'Робота {index}',
+                status=Assignment.STATUS_PUBLISHED,
+                published_at=timezone.now(),
+            )
+            item.classes.add(self.class_9a)
+        with CaptureQueriesContext(connection) as second_page:
+            response = self.client.get(reverse('index'))
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(len(second_page), len(first_page) + 12)
+
     def test_settings_environment_shows_academic_years_and_supports_crud(self):
         resp = self.client.post(
             reverse('teacher_settings') + '?tab=environment',
@@ -471,13 +852,13 @@ class AcademicYearAndSemesterScheduleTests(TestCase):
         # Видалення семестру та навчального року
         self.client.post(
             reverse('teacher_students') + '?tab=schedule',
-            {'action': 'delete_semester', 'semester_id': str(sem2.id)},
+            {'action': 'delete_semester', 'semester_id': str(sem2.id), 'force_delete': '1'},
         )
         self.assertFalse(Semester.objects.filter(pk=sem2.id).exists())
 
         self.client.post(
             reverse('teacher_students') + '?tab=schedule',
-            {'action': 'delete_academic_year', 'academic_year_id': str(year.id)},
+            {'action': 'delete_academic_year', 'academic_year_id': str(year.id), 'force_delete': '1'},
         )
         self.assertFalse(AcademicYear.objects.filter(pk=year.id).exists())
 
@@ -497,9 +878,6 @@ class AcademicYearCloudBackupRestoreTests(TestCase):
         compatible, ignored, reason = schema_compatibility(legacy, current)
         self.assertTrue(compatible, reason)
         self.assertIn('feed.teacherlessonschedule.semester', ignored)
-
-
-from django.test import TransactionTestCase
 
 
 class AcademicYearCloudBackupRoundtripTests(TransactionTestCase):
@@ -628,3 +1006,69 @@ class AcademicYearCloudBackupRoundtripTests(TransactionTestCase):
     def test_server_backup_restore_preserves_academic_years_and_semesters(self):
         self._run_roundtrip('server', self.admin.pk)
 
+
+
+@skipUnless(connection.vendor == 'postgresql', 'Перевірка гонки потребує PostgreSQL')
+class AcademicPeriodConcurrencyTests(TransactionTestCase):
+    """Два паралельні запити після завершення семестру не створюють дублів."""
+
+    reset_sequences = True
+
+    def setUp(self):
+        User.objects.create_superuser('race_admin', password='password123')
+        self.user = User.objects.create_user('race_teacher', password='password123')
+        self.teacher = Teacher.objects.create(user=self.user, full_name='Гонка')
+        self.school = School.objects.create(name='Школа', admin=self.user)
+        self.subject = Subject.objects.create(name='Фізика')
+        self.cls = ClassGroup.objects.create(name='10-А', grade=10, letter='А')
+        self.slot = BellSchedule.objects.create(
+            lesson_number=1, start_time=datetime.time(8, 30),
+            end_time=datetime.time(9, 15), order=1,
+        )
+        old_year = AcademicYear.objects.create(
+            school=self.school, name='2025–2026',
+            start_date=datetime.date(2025, 9, 1), end_date=datetime.date(2026, 5, 31),
+            is_active=False,
+        )
+        self.old_sem = Semester.objects.create(
+            academic_year=old_year, name='II семестр', number=2,
+            start_date=datetime.date(2026, 1, 12), end_date=datetime.date(2026, 5, 31),
+        )
+        new_year = AcademicYear.objects.create(
+            school=self.school, name='2026–2027',
+            start_date=datetime.date(2026, 9, 1), end_date=datetime.date(2027, 5, 31),
+            is_active=True,
+        )
+        self.new_sem = Semester.objects.create(
+            academic_year=new_year, name='I семестр', number=1,
+            start_date=datetime.date(2026, 9, 1), end_date=datetime.date(2026, 12, 25),
+        )
+        TeacherLessonSchedule.objects.create(
+            teacher=self.teacher, semester=self.old_sem, day_of_week=1,
+            bell_slot=self.slot, class_group=self.cls, subject=self.subject,
+        )
+
+    def test_parallel_rollover_copies_once(self):
+        barrier = Barrier(2)
+        errors = []
+
+        def run():
+            close_old_connections()
+            try:
+                barrier.wait(timeout=10)
+                ensure_teacher_semester_rollover(self.teacher, ref_date=datetime.date(2026, 10, 1))
+            except Exception as exc:  # noqa: BLE001 - потрібен повний список помилок
+                errors.append(exc)
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda _: run(), range(2)))
+
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            TeacherLessonSchedule.objects.filter(teacher=self.teacher, semester=self.new_sem).count(), 1
+        )
+        self.assertEqual(
+            TeacherSemesterScheduleState.objects.filter(teacher=self.teacher, semester=self.new_sem).count(), 1
+        )
